@@ -1,0 +1,1190 @@
+
+
+
+Документація » ship_order_to_drop
+
+URL
+http://api.brain.com.ua/order/orderID/ship_to_drop/SID
+
+HTTP Метод
+POST
+
+Опис
+Метод для відвантаження замовлення по дропшипінгу
+
+
+Параметри URL
+Назва параметра
+Обов'язковий параметр
+Опис
+orderID
+так
+ідентифікатор замовлення
+SID
+так
+ідентифікатор сесії
+
+
+Параметри POST запиту
+Назва параметра
+Обов'язковий параметр
+Опис
+recipientID
+так
+ідентифікатор одержувача
+addressID
+так
+ідентифікатор адреси одержувача
+payer_delivery
+ні
+платник за послуги доставки
+(0 - дилер, 1 - одержувач; за замовчуванням 1)
+delivery_cost
+ні
+вартість доставки, грн
+recipient_order_number
+ні
+номер замовлення в обліковій системі Партнера
+recipient_order_date
+ні
+дата замовлення в обліковій системі Партнера
+payment_method_type
+ні
+ІД виду оплати:
+1 - за безготівковим розрахунком (рахунок-фактура)
+5 - післяплата, готівкою
+min_insurance_amount
+ні
+мінімальна вартість страховки
+
+
+Використовуваний формат дати - DD.MM.YYYY
+
+Результат
+Метод повертає статус виконання операції.
+
+Приклад
+   PHP код для відправки запиту за допомогою CURL:
+
+    $url = "http://api.brain.com.ua/order/999999/ship_to_drop/gpkavk4s0aciujg6m698gev040"; // URL адреса API з orderID та SID
+    $data = array(
+        "recipientID" => "23",
+        "addressID"   => "456"
+    );
+
+    $ch = curl_init();
+
+    curl_setopt( $ch, CURLOPT_RETURNTRANSFER, true );
+    curl_setopt( $ch, CURLOPT_POST, 1 );
+    curl_setopt( $ch, CURLOPT_POSTFIELDS, $data );
+    curl_setopt( $ch, CURLOPT_URL, $url );
+
+    $result = curl_exec($ch);
+
+    Відповідь:
+    {
+        "status":1
+    }
+
+
+
+
+
+Документація » add_recipient
+
+URL
+http://api.brain.com.ua/add_recipient/SID
+
+HTTP Метод
+POST
+
+Опис
+Метод для створення кінцевого клієнта та адреси доставки
+
+Параметри URL
+Назва параметра
+Обов'язковий параметр
+Опис
+SID
+так
+ідентифікатор сесії
+
+
+Параметри POST запиту
+Назва параметра
+Обов'язковий параметр
+Опис
+recipient_type
+так
+тип клієнта: 1 - юрособа, 0 - фізособа
+name
+так
+ПІБ одержувача
+legal_name
+так (для юросіб)
+юр. назва одержувача
+okpo
+так (для юросіб)
+код ЄДРПОУ для юр.особи
+vat_code
+так (для юросіб - платників ПДВ)
+код ІПН для юр.особи
+non_payer_vat
+ні (так - якщо не вказано ІПН)
+не платник ПДВ (0 - ні, 1 - так; за замовчуванням 0) для юр.особи
+legal_address
+ні
+юр.адреса для юр.особи
+legal_phone
+ні
+номер телефону юр.особи у форматі "0000000000"
+phone_number
+так
+номер телефону одержувача у форматі "0000000000"
+email
+ні
+адреса електронної пошти
+delivery_type
+так
+варіант отримання ("self" - склад, "home" - двері)
+delivery_service_code
+так
+код служби доставки
+targetID
+так (для варіанту отримання "склад")
+ідентифікатор ПВ для варіанта одержання "склад"
+cityID
+так (для варіанту отримання "двері")
+ідентифікатор міста для варіанта отримання "двері"
+streetID
+так (для варіанту отримання "двері")
+ідентифікатор вулиці для варіанта отримання "двері"
+building
+так (для варіанту отримання "двері")
+номер будинку
+flat
+ні
+номер квартири
+floor
+ні
+поверх, тільки для Нової Пошти
+lift
+ні
+наявність ліфта (0 – немає, 1 – є), тільки для Нової Пошти
+comment
+ні
+коментар для поштової декларації
+
+
+Результат
+Метод повертає ідентифікатори кінцевого клієнта ("recipientID") та адреси доставки ("addressID").
+
+Приклад
+   PHP код для відправки запиту за допомогою CURL:
+
+    $url = "http://api.brain.com.ua/add_recipient/gpkavk4s0aciujg6m698gev040"; // URL адреса API с SID
+    $data = array(
+        "recipient_type"        => 0,
+        "name"                  => "Іванов Іван Іванович",
+        "phone_number"          => "0671234567",
+        "delivery_type"         => "self",
+        "delivery_service_code" => "3",
+        "targetID"              => "A1B23C45-6D78-90E1-FGH2-345678I9JKL0"
+    );
+
+    $ch = curl_init();
+
+    curl_setopt( $ch, CURLOPT_RETURNTRANSFER, true );
+    curl_setopt( $ch, CURLOPT_POST, 1 );
+    curl_setopt( $ch, CURLOPT_POSTFIELDS, $data );
+    curl_setopt( $ch, CURLOPT_URL, $url );
+
+    $result = curl_exec($ch); // JSON зі статусом
+
+
+Приклад відповіді
+   {
+        "status": 1,
+        "recipientID": 23,
+        "addressID": 456
+    }
+
+
+
+
+
+Документація » ship_order_to_recipient
+
+URL
+http://api.brain.com.ua/order/orderID/ship_to_recipient/SID
+
+HTTP Метод
+POST
+
+Опис
+Метод для відвантаження замовлення кінцевому клієнту
+
+
+Параметри URL
+Назва параметра
+Обов'язковий параметр
+Опис
+orderID
+так
+ідентифікатор замовлення
+SID
+так
+ідентифікатор сесії
+
+
+Параметри POST запиту
+Назва параметра
+Обов'язковий параметр
+Опис
+recipientID
+так
+ідентифікатор одержувача
+addressID
+так
+ідентифікатор адреси одержувача
+delivery_cost
+ні
+вартість доставки, грн
+recipient_order_number
+ні
+номер замовлення в обліковій системі Партнера
+recipient_order_date
+ні
+дата замовлення в обліковій системі Партнера
+shiping_date
+ні
+дата доставки кур'єром
+delivery_period
+ні
+періоди доставки кур'єром:
+понеділок - п'ятниця:
+1 - з 10:00 до 15:00
+2 - з 15:00 до 19:00
+субота:
+3 - субота з 11:00 до 17:00
+неділя:
+вихідний
+
+періоди доставки кур'єром КБТ:
+понеділок - п'ятниця:
+4 - з 11:00 до 17:00
+субота - неділя:
+вихідний
+courier_terminal
+ні
+оплата банківською картою, тільки для доставки кур'єром
+(0 - ні, 1 - так; за замовчуванням 0)
+payment_method_type
+ні
+ІД виду оплати:
+1 - за безготівковим розрахунком (рахунок-фактура)
+5 - післяплата, готівкою
+payer_delivery
+ні
+платник за послуги доставки
+(0 - дилер, 1 - одержувач; за замовчуванням 0)
+
+
+Використовуваний формат дати - DD.MM.YYYY
+
+Результат
+Метод повертає статус виконання операції.
+
+Приклад
+   PHP код для відправки запиту за допомогою CURL:
+
+    $url = "http://api.brain.com.ua/order/999999/ship_to_recipient/gpkavk4s0aciujg6m698gev040"; // URL адреса API з orderID та SID
+    $data = array(
+        "recipientID" => "23",
+        "addressID"   => "456"
+    );
+
+    $ch = curl_init();
+
+    curl_setopt( $ch, CURLOPT_RETURNTRANSFER, true );
+    curl_setopt( $ch, CURLOPT_POST, 1 );
+    curl_setopt( $ch, CURLOPT_POSTFIELDS, $data );
+    curl_setopt( $ch, CURLOPT_URL, $url );
+
+    $result = curl_exec($ch);
+
+    Відповідь:
+    {
+        "status":1
+    }
+
+
+
+
+
+Документація » add_recipient
+
+URL
+http://api.brain.com.ua/add_recipient/SID
+
+HTTP Метод
+POST
+
+Опис
+Метод для створення кінцевого клієнта та адреси доставки
+
+Параметри URL
+Назва параметра
+Обов'язковий параметр
+Опис
+SID
+так
+ідентифікатор сесії
+
+
+Параметри POST запиту
+Назва параметра
+Обов'язковий параметр
+Опис
+recipient_type
+так
+тип клієнта: 1 - юрособа, 0 - фізособа
+name
+так
+ПІБ одержувача
+legal_name
+так (для юросіб)
+юр. назва одержувача
+okpo
+так (для юросіб)
+код ЄДРПОУ для юр.особи
+vat_code
+так (для юросіб - платників ПДВ)
+код ІПН для юр.особи
+non_payer_vat
+ні (так - якщо не вказано ІПН)
+не платник ПДВ (0 - ні, 1 - так; за замовчуванням 0) для юр.особи
+legal_address
+ні
+юр.адреса для юр.особи
+legal_phone
+ні
+номер телефону юр.особи у форматі "0000000000"
+phone_number
+так
+номер телефону одержувача у форматі "0000000000"
+email
+ні
+адреса електронної пошти
+delivery_type
+так
+варіант отримання ("self" - склад, "home" - двері)
+delivery_service_code
+так
+код служби доставки
+targetID
+так (для варіанту отримання "склад")
+ідентифікатор ПВ для варіанта одержання "склад"
+cityID
+так (для варіанту отримання "двері")
+ідентифікатор міста для варіанта отримання "двері"
+streetID
+так (для варіанту отримання "двері")
+ідентифікатор вулиці для варіанта отримання "двері"
+building
+так (для варіанту отримання "двері")
+номер будинку
+flat
+ні
+номер квартири
+floor
+ні
+поверх, тільки для Нової Пошти
+lift
+ні
+наявність ліфта (0 – немає, 1 – є), тільки для Нової Пошти
+comment
+ні
+коментар для поштової декларації
+
+
+Результат
+Метод повертає ідентифікатори кінцевого клієнта ("recipientID") та адреси доставки ("addressID").
+
+Приклад
+   PHP код для відправки запиту за допомогою CURL:
+
+    $url = "http://api.brain.com.ua/add_recipient/gpkavk4s0aciujg6m698gev040"; // URL адреса API с SID
+    $data = array(
+        "recipient_type"        => 0,
+        "name"                  => "Іванов Іван Іванович",
+        "phone_number"          => "0671234567",
+        "delivery_type"         => "self",
+        "delivery_service_code" => "3",
+        "targetID"              => "A1B23C45-6D78-90E1-FGH2-345678I9JKL0"
+    );
+
+    $ch = curl_init();
+
+    curl_setopt( $ch, CURLOPT_RETURNTRANSFER, true );
+    curl_setopt( $ch, CURLOPT_POST, 1 );
+    curl_setopt( $ch, CURLOPT_POSTFIELDS, $data );
+    curl_setopt( $ch, CURLOPT_URL, $url );
+
+    $result = curl_exec($ch); // JSON зі статусом
+
+
+Приклад відповіді
+   {
+        "status": 1,
+        "recipientID": 23,
+        "addressID": 456
+    }
+
+
+
+
+
+Документація » orders
+
+URL
+http://api.brain.com.ua/orders/SID [?type=type] [&ordererID=ordererID] [&date_start=date_start] [&date_finish=date_finish] [&limit=limit] [&offset=offset] [&lang=lang]
+
+HTTP Метод
+GET
+
+Опис
+Метод отримання списку замовлень
+
+Параметри
+Назва параметра
+Обов'язковий параметр
+Опис
+SID
+так
+ідентифікатор сесії
+type
+ні
+тип замовлення
+ordererID
+ні
+ідентифікатор замовника
+orderID
+ні
+ідентифікатор замовлення
+date_start
+ні
+початкова дата
+date_finish
+ні
+кінцева дата
+limit
+ні
+кількість замовлень, що повертаються (максимальна кількість - 100)
+offset
+ні
+усунення (кількість замовлень, що пропускаються перед виведенням результатів; за замовчуванням - 0)
+lang
+ні
+мова, можливі значення - ua та ru
+за замовчуванням ua
+
+
+Типи замовлень
+Тип замовлення
+Опис
+new
+Чернетка
+invoice
+Рахунок
+quotation
+Рахунок
+reserved
+Бронь
+ordered
+Відвантаження
+preordered
+Попереднє замовлення
+prepaid
+Відвантаження по передоплаті
+
+
+
+Використовуваний формат дати - DD.MM.YYYY
+
+Якщо буде передано лише одну дату - вона буде проігнорована, і буде використаний діапазон дат за замовчуванням (початкова дата - перше число поточного місяця, кінцева дата дорівнює поточній даті).
+
+Результат
+Метод повертає список замовлень.
+
+Якщо у запиті є необов'язкові параметри, список замовлень фільтрується відповідно до них.
+
+Параметр "count" результату показує кількість замовлень без урахування значень параметрів offset та limit.
+
+Параметр "delivery_time": "blocked" інформує про заборону купівлі цієї групи товарів; для вирішення питання, будь ласка, зверніться до свого менеджера.
+
+Приклад
+   Запит:
+    http://api.brain.com.ua/orders/gpkavk4s0aciujg6m698gev040
+
+    Відповідь:
+    {
+    "status":1,
+    "result":
+        {
+        "list":
+            [
+            {
+            "orderID":"297487",
+            "ordererID":"1",
+            "type":"Відвантаження",
+            "status":"Обробка",
+            "currency":"USD",
+            "quantity":5,
+            "amount":259.77,
+            "actual_amount":259.77,
+            "volume":0.35,
+            "delivery_type":"home",
+            "addressID":"0",
+            "subsidiaryID":null,
+            "targetID":"65",
+            "reserveddate":"25.12.2013",
+            "reservedquantity":0,
+            "shipingdate":"30.12.2013 13:03",
+            "accounting":"0",
+            "closed":null,
+            "clientID":null,
+            "add_time":"2013-12-18 17:19:44",
+            "update_time":"2013-12-24 10:32:31",
+            "items":
+                [
+                {
+                "productID":"1155",
+                "quantity":"2",
+                "price":"38.01",
+                "actual_price":"38.01",
+                "invoice_price":"0.00",
+                "delivery_time":"30.12.2013 13:03",
+                "reservedquantity":"0"
+                },
+                {
+                "productID":"1154",
+                "quantity":"3",
+                "price":"61.25",
+                "actual_price":"61.25",
+                "invoice_price":"0.00",
+                "delivery_time":"30.12.2013 13:03",
+                "reservedquantity":"0"
+                }
+                ],
+            "comments":
+                [
+                {
+                "publication_time": "2013-12-24 10:32:31",
+                "author": "Веб-автомат",
+                "text": "Враховано вартість доставки 200.00 грн\n------------------------\n"
+                }
+                ]
+            },
+            {
+            "orderID":"214375",
+            "ordererID":"1",
+            "type":"Чернетка",
+            "status":"Нове",
+            "currency":"USD",
+            "quantity":12,
+            "amount":1269,
+            "actual_amount":1242.12,
+            "volume":0.24,
+            "delivery_type":"home",
+            "addressID":"269",
+            "subsidiaryID":null,
+            "targetID":"65",
+            "reserveddate":"",
+            "reservedquantity":0,
+            "shipingdate":"30.12.2013 13:03",
+            "accounting":"0",
+            "closed":null,
+            "clientID":null,
+            "add_time":"2013-12-06 17:32:10",
+            "update_time":"2013-12-06 17:32:10",
+            "items":
+                [
+                {
+                "productID":"2",
+                "quantity":"12",
+                "price":"105.75",
+                "actual_price":"103.51",
+                "invoice_price":"0.00",
+                "delivery_time":"30.12.2013 13:03",
+                "reservedquantity":"0"
+                }
+                ],
+            "comments":
+                [
+                {
+                "publication_time": "2013-12-06 17:32:10",
+                "author": "Іваненко Іван Іванович",
+                "text": "Коментар до замовлення"
+                }
+                ]
+            }
+            ],
+        "count":2
+        }
+    }
+
+
+
+Документація » POST close_order
+
+URL
+http://api.brain.com.ua/order/orderID/close/SID
+
+HTTP Метод
+POST
+
+Опис
+Метод закриття замовлення.
+
+
+Параметри URL
+Назва параметра
+Обов'язковий параметр
+Опис
+orderID
+так
+ідентифікатор замовлення
+SID
+так
+ідентифікатор сесії
+
+
+Результат
+Повертає JSON об'єкт із статусом виконання операції (1 якщо успішно)
+
+
+Приклад відповіді
+   {"status":"1"}
+
+
+
+
+
+Документація » ship_order
+
+URL
+http://api.brain.com.ua/order/orderID/ship/SID
+
+HTTP Метод
+POST
+
+Опис
+Метод для відвантаження замовлення.
+
+
+Параметри URL
+Назва параметра
+Обов'язковий параметр
+Опис
+orderID
+так
+ідентифікатор замовлення
+SID
+так
+ідентифікатор сесії
+
+
+Параметри POST запиту
+Назва параметра
+Обов'язковий параметр
+Опис
+shipingdate
+ні
+дата та час відвантаження
+subsidiaryID
+ні
+ідентифікатор філії компанії
+accounting
+ні
+необхідність бухобліку (1-так, 0-ні)
+clientID
+ні
+ідентифікатор клієнта
+
+
+Використовуваний формат дати - DD.MM.YYYY HH:ii
+
+Результат
+Метод повертає статус виконання операції.
+
+Приклад
+   PHP код для відправки запиту за допомогою CURL:
+
+    $data = array(
+        "shipingdate" => "30.12.2013 16:30"
+    );
+
+    $ch = curl_init();
+
+    curl_setopt( $ch, CURLOPT_RETURNTRANSFER, true );
+    curl_setopt( $ch, CURLOPT_POST, 1 );
+    curl_setopt( $ch, CURLOPT_URL, "http://api.brain.com.ua/order/999999/ship/gpkavk4s0aciujg6m698gev040" );
+
+    $result = curl_exec($ch);
+
+    Відповідь:
+    {
+    "status":1
+    }
+
+
+
+
+Документація » reserve_order
+
+URL
+http://api.brain.com.ua/order/orderID/reserve/SID
+
+HTTP Метод
+POST
+
+Опис
+Метод бронювання замовлення.
+
+
+Параметри URL
+Назва параметра
+Обов'язковий параметр
+Опис
+orderID
+так
+ідентифікатор замовлення
+SID
+так
+ідентифікатор сесії
+
+
+Параметри POST запиту
+Назва параметра
+Обов'язковий параметр
+Опис
+reserveddate
+ні
+дата бронювання (за замовчуванням – +1 доба до поточної дати)
+
+якщо у замовленні є товари з reservation_limit > 0, дата бронювання дорівнює поточній даті незалежно від зазначеного параметра reserveddate
+clientID
+ні
+ідентифікатор клієнта
+
+
+Використовуваний формат дати - DD.MM.YYYY
+
+Результат
+Метод повертає статус виконання операції.
+
+Приклад
+
+У відповіді параметр reserveddate містить фактичну дату бронювання
+
+   PHP код для відправки запиту за допомогою CURL:
+
+    $ch = curl_init();
+
+    curl_setopt( $ch, CURLOPT_RETURNTRANSFER, true );
+    curl_setopt( $ch, CURLOPT_POST, 1 );
+    curl_setopt( $ch, CURLOPT_URL, "http://api.brain.com.ua/order/999999/reserve/gpkavk4s0aciujg6m698gev040" );
+
+    $result = curl_exec($ch);
+
+    Відповідь:
+    {
+        "status":1,
+        "reserveddate":"16.02.2026"
+    }
+
+
+
+Документація » put_order
+
+URL
+http://api.brain.com.ua/order/put/SID
+
+HTTP Метод
+POST
+
+Опис
+Метод для оформлення поточного замовлення (створення замовлення із кошика).
+
+
+Параметри URL
+Назва параметра
+Обов'язковий параметр
+Опис
+SID
+так
+ідентифікатор сесії
+
+
+Параметри POST запиту
+Назва параметра
+Обов'язковий параметр
+Опис
+currency
+так
+валюта (USD, UAH)
+targetID
+так
+ідентифікатор пункту видачі / служби доставки
+addressID
+ні
+ідентифікатор адреси доставки
+contactID
+ні
+ідентифікатор контактної особи
+clientID
+ні
+ідентифікатор клієнта
+comment
+ні
+коментар до замовлення
+
+
+
+Список товарів береться із кошика.
+
+Регіон та метод доставки вибираються за вказаним targetID.
+
+Результат
+Метод повертає ідентифікатор оформленого замовлення.
+
+Приклад
+   PHP код для відправки запиту за допомогою CURL:
+
+    $data = array(
+        "currency" => "USD",
+        "targetID" => 4
+    );
+
+    $ch = curl_init();
+
+    curl_setopt( $ch, CURLOPT_RETURNTRANSFER, true );
+    curl_setopt( $ch, CURLOPT_POST, 1 );
+    curl_setopt( $ch, CURLOPT_POSTFIELDS, $data );
+    curl_setopt( $ch, CURLOPT_URL, "http://api.brain.com.ua/order/put/gpkavk4s0aciujg6m698gev040" );
+
+    $result = curl_exec($ch);
+
+    Відповідь:
+    {
+    "status":1,
+    "result":
+        {
+        "orderID":999999
+        }
+    }
+
+
+
+Документація » clear_cart
+
+URL
+http://api.brain.com.ua/clear_cart/SID
+
+HTTP Метод
+GET
+
+Опис
+Метод для очищення корзини
+
+Параметри
+Назва параметра
+Обов'язковий параметр
+Опис
+SID
+так
+ідентифікатор сесії
+
+
+Результат
+Повертає JSON об'єкт із статусом виконання операції.
+
+Приклад відповіді
+   Запит:
+    http://api.brain.com.ua/clear_cart/gpkavk4s0aciujg6m698gev040
+
+    Відповідь:
+    {
+    "status": 1
+    }
+
+
+
+
+
+Документація » POST order/delete
+
+URL
+http://api.brain.com.ua/order/delete/SID
+
+HTTP Метод
+POST
+
+Опис
+Метод видалення товарів з поточного замовлення.
+Для видалення товарів потрібно відправити POST запит зі змінною "data", в якій міститься валідний JSON рядок (див. специфікацію JSON) - список товарів у наведеному нижче форматі.
+
+Параметри URL
+Назва параметра
+Обов'язковий параметр
+Опис
+SID
+так
+ідентифікатор сесії
+
+
+Параметри POST запиту
+Назва параметра
+Обов'язковий параметр
+Опис
+data
+так
+змінна, яка містить JSON рядок зі списком товарів
+
+
+Параметри списку товарів у JSON
+Назва параметра
+Обов'язковий параметр
+Опис
+productID
+ні (якщо вказано product_code)
+ID товару, який потрібно видалити із замовлення
+product_code
+ні (якщо вказано productID)
+код товару, який потрібно видалити із замовлення
+
+Товар може бути ідентифікований за productID чи product_code. Тобто, обов'язково має бути зазначений один із цих параметрів.
+
+Результат
+Повертає JSON об'єкт із статусом виконання операції (1 якщо успішно)
+
+Приклад даних, що надсилаються
+   data=[{"productID":"15949"},{"product_code":"B0015377"}]
+
+
+Формат даних у JSON для надсилання
+   [{
+        "productID":"15949"
+    }, {
+        "product_code":"B0015377"
+    }]
+
+
+
+Приклад PHP коду для надсилання з використанням CURL
+   $url; // URL адреса API с SID
+    $data = json_encode( array(
+        array(
+            'productID' => '15949'
+        ),
+        array(
+            'product_code' => 'B0015377'
+        )
+    ) );
+
+    $ch = curl_init();
+
+    curl_setopt( $ch, CURLOPT_RETURNTRANSFER, true );
+
+    curl_setopt( $ch, CURLOPT_POST, 1 );
+
+    curl_setopt( $ch, CURLOPT_POSTFIELDS, array(
+        'data' => $data
+    ));
+
+    curl_setopt( $ch, CURLOPT_URL, $url );
+
+    $result = curl_exec($ch); // JSON зі статусом
+
+
+Приклад відповіді
+   {"status":"1","result":"1"}
+
+
+
+Документація » POST order
+
+URL
+http://api.brain.com.ua/order/SID
+
+HTTP Метод
+POST
+
+Опис
+Метод додавання товарів у кошик. Якщо товар вже присутній у кошику, він оновлюється відповідно до зазначених даних.
+Для додавання товарів потрібно відправити POST запит зі змінною "data", в якій міститься валідний JSON рядок (див. специфікацію JSON) - список товарів у наведеному нижче форматі.
+
+Параметри URL
+Назва параметра
+Обов'язковий параметр
+Опис
+SID
+так
+ідентифікатор сесії
+
+
+Параметри POST запиту
+Назва параметра
+Обов'язковий параметр
+Опис
+data
+так
+змінна, яка містить рядок JSON зі списком замовлень
+recipient_type
+ні (так - для комісійного продажу)
+тип кінцевого клієнта (0 - фіз.особа, 1 - юр.особа; за замовчуванням 0)
+
+
+Параметри списку товарів у JSON
+Назва параметра
+Обов'язковий параметр
+Опис
+productID
+ні (якщо вказано product_code або articul)
+ID товару, який потрібно додати до замовлення
+product_code
+ні (якщо вказано productID або articul)
+код товару, який потрібно додати до замовлення
+articul
+ні (якщо вказано productID або product_code)
+артикул товару, який потрібно додати до замовлення
+quantity
+так
+кількість одиниць товару
+recipient_price
+ні (так - для комісійного продажу)
+ціна товару для рахунку
+comment
+ні
+коментар до товару
+
+Товар може бути ідентифікований за productID, product_code, articul або будь-якому їх поєднанню.Тобто, обов'язково має бути зазначений хоча б один із цих параметрів.
+
+Результат
+Повертає JSON об'єкт із статусом виконання операції (1 якщо успішно)
+
+Приклад даних, що надсилаються
+   data=[
+        {"productID":"15949","quantity":"12","recipient_price":"1299.00","comment":"thank for service"},
+        {"product_code":"B0015377","quantity":"1","recipient_price":"513.00"}
+    ]
+
+
+Формат даних у JSON для надсилання
+   [{
+        "productID":"15949",
+        "quantity":"12",
+        "recipient_price":"1299.00",
+        "comment":"thank for service"
+    }, {
+        "product_code":"B0015377",
+        "quantity":"1",
+        "recipient_price":"513.00"
+    }]
+
+
+
+Приклад PHP коду для надсилання з використанням CURL
+   $url; // URL адреса API с SID
+    $data = json_encode( array(
+        array(
+            'productID'       => '15949',
+            'quantity'        => '12',
+            'recipient_price' => '1299.00',
+            'comment'         => 'thank for service'
+        ),
+        array(
+            'product_code'    => 'B0015377',
+            'quantity'        => '1',
+            'recipient_price' => '513.00'
+        )
+    ) );
+
+    $ch = curl_init();
+
+    curl_setopt( $ch, CURLOPT_RETURNTRANSFER, true );
+
+    curl_setopt( $ch, CURLOPT_POST, 1 );
+
+    curl_setopt( $ch, CURLOPT_POSTFIELDS, array(
+        'data' => $data
+    ));
+
+    curl_setopt( $ch, CURLOPT_URL, $url );
+
+    $result = curl_exec($ch); // JSON зі статусом
+
+
+Приклад відповіді
+   {"status":"1","result":"1"}
+
+
+
+Документація » GET order
+
+URL
+http://api.brain.com.ua/order/SID
+
+HTTP Метод
+GET
+
+Опис
+Метод для отримання списку товарів із кошика
+
+Параметри
+Назва параметра
+Обов'язковий параметр
+Опис
+SID
+так
+ідентифікатор сесії
+
+
+Результат
+Повертає JSON об'єкт зі статусом виконання операції та зі списком товарів із кошика.
+
+Параметри "price": "0.00" та "price_uah": "0.00" інформують про заборону купівлі цієї групи товарів; для вирішення питання, будь ласка, зверніться до свого менеджера.
+
+Приклад відповіді
+   Запит:
+    http://api.brain.com.ua/order/gpkavk4s0aciujg6m698gev040
+
+    Відповідь:
+    {
+    "status": 1,
+    "result":
+        [
+        {
+        "productID": "650",
+        "product_code": "U0001831",
+        "articul": "NU.SGAEU.006",
+        "quantity": "3",
+        "comment": "",
+        "price": "250.15",
+        "price_uah": "2226.34",
+        },
+        {
+        "productID": "833",
+        "product_code": "B0000988",
+        "articul": "GT-P1000CWA",
+        "quantity": "5",
+        "comment": "some comment",
+        "price": "340.28",
+        "price_uah": "3028.49",
+        }
+        ]
+    }
+
+
+
