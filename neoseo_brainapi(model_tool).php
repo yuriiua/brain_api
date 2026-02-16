@@ -16,7 +16,7 @@ class ModelToolNeoseoBrainApi extends SoforpModel
     private $categories_parents = [];
     protected static int $brainRequestCount = 0;
 	protected static float $brainWindowStart = 0.0;
-	protected int $brainMaxRequestsPerWindow = 20; // скільки запитів
+	protected int $brainMaxRequestsPerWindow = 3; // скільки запитів
 	protected int $brainWindowSeconds = 1;         // за який час (сек)
 	protected int $brainSleepMicroseconds = 300000; // базова пауза 300мс
     private $hasCategoryPath = false;
@@ -39,9 +39,14 @@ class ModelToolNeoseoBrainApi extends SoforpModel
     private $subdir_product_image = "";
     private $imageSubDir = "catalog/";
     private $main_category = false;
-    const URL = "http://api.brain.com.ua/";
+    private const SID_CACHE_KEY = 'neoseo_brainapi_sid';
+    private const SID_TTL = 1*3600;
+    const URL = "https://api.brain.com.ua/";
     const LIMIT = 100;
     const DEFAULT_BRAIN_LANGUAGE = "ua";
+    
+    
+    
     public function __construct($registry)
     {
         parent::__construct($registry);
@@ -142,145 +147,233 @@ class ModelToolNeoseoBrainApi extends SoforpModel
 
     }
     
-    public function auth()
-    {
-		
-        if ($this->sid) {
-        	$this->debugLog("sid  ".$this->sid);
-            return $this->sid;
-        }
-        $auth_details = ["login" => $this->login, "password" => md5($this->password)];
-        $url = "http://api.brain.com.ua/auth";
-        $curl_options = [CURLOPT_POST => true, CURLOPT_URL => $url, CURLOPT_RETURNTRANSFER => true, CURLOPT_POSTFIELDS => http_build_query($auth_details, "", "&")];
-        $ch = curl_init();
-        curl_setopt_array($ch, $curl_options);
-        $request = curl_exec($ch);
-        curl_close($ch);
-        if (!$request) {
-            $this->debugLog("auth request failed");
-            return false;
-        }
-        $json_request = json_decode($request, true);
-        if (!$json_request) {
-            $this->debugLog("auth decode failed: " . $request);
-            return false;
-        }
-        if (!isset($json_request["result"]) || !$json_request["result"]) {
-            $this->debugLog("auth failed");
-            return false;
-        }
-        $this->sid = $json_request["result"];
-        $this->debugLog("auth complete");
-        return $this->sid;
-    }
-    
-    private function _get($path, $params = [])
-    {
+	public function auth(): ?string
+	{
+	    // 1. якщо вже є SID у памʼяті
+	    if (!empty($this->sid)) {
+	        return $this->sid;
+	    }
 
-	    // throttle ДО запиту
+	    // 2. пробуємо штатний кеш OpenCart
+	    $cached = $this->cache->get(self::SID_CACHE_KEY);
+	    if (is_array($cached)) {
+	        $sid  = $cached['sid'] ?? null;
+	        $time = $cached['time'] ?? 0;
+
+	        if ($sid && (time() - $time) < self::SID_TTL) {
+	            $this->sid = $sid;
+	            $this->debugLog('[CACHE] HIT (OC): brain_sid = ' . $sid);
+	            return $this->sid;
+	        }
+
+	        $this->debugLog('[CACHE] OC cache expired');
+	    } else {
+	        $this->debugLog('[CACHE] OC cache miss');
+	    }
+
+	    // 3. запит нового SID
+	    $this->debugLog('[AUTH] Requesting new SID from Brain API');
+
+	    $authDetails = [
+	        'login'    => $this->login,
+	        'password' => md5($this->password),
+	    ];
+
+	    $ch = curl_init();
+	    curl_setopt_array($ch, [
+	        CURLOPT_URL            => 'https://api.brain.com.ua/auth',
+	        CURLOPT_RETURNTRANSFER => true,
+	        CURLOPT_POST           => true,
+	        CURLOPT_POSTFIELDS     => http_build_query($authDetails),
+	        CURLOPT_CONNECTTIMEOUT => 10,
+	        CURLOPT_TIMEOUT        => 30,
+	    ]);
+
+	    $response = curl_exec($ch);
+	    curl_close($ch);
+
+	    $this->debugLog('[AUTH] Raw response: ' . $response);
+
+	    $decoded = json_decode($response, true);
+	    if (!$decoded || !isset($decoded['result'])) {
+	        $this->debugLog('[AUTH] Failed to get SID. Decoded: ' . print_r($decoded, true));
+	        return null;
+	    }
+
+	    $this->sid = $decoded['result'];
+	    $this->debugLog('[AUTH] New SID received: ' . $this->sid);
+
+	    // 4. кладемо у штатний кеш OpenCart
+	    $this->cache->set(self::SID_CACHE_KEY, [
+	        'sid'  => $this->sid,
+	        'time' => time(),
+	    ]);
+
+	    $this->debugLog('[CACHE] STORE OK (OC): ' . self::SID_CACHE_KEY);
+
+	    return $this->sid;
+	}
+
+	private function _get(string $path, array $params = [])
+	{
 	    $this->throttleBrainApi();
 
-        $this->query("SET NAMES utf8");
-        $action = "get";
-        $params_string = "&" . http_build_query($params);
-        $url = "http://api.brain.com.ua/" . $path;
-		$this->debugLog(
-		    "BrainAPI request #" . self::$brainRequestCount . ": " . $url . "?" . $params_string
-		);
-        $c = curl_init();
-        if ($action == "post") {
-            curl_setopt($c, CURLOPT_URL, $url);
-            curl_setopt($c, CURLOPT_RETURNTRANSFER, true);
-            curl_setopt($c, CURLOPT_POST, true);
-            curl_setopt($c, CURLOPT_POSTFIELDS, $params_string);
-        } else if ($action == "get") {
-            curl_setopt($c, CURLOPT_URL, $url . "?" . $params_string);
-            curl_setopt($c, CURLOPT_RETURNTRANSFER, true);
-        } else if ($action == "put") {
-            curl_setopt($c, CURLOPT_URL, $url);
-            curl_setopt($c, CURLOPT_RETURNTRANSFER, true);
-            curl_setopt($c, CURLOPT_CUSTOMREQUEST, "PUT");
-            curl_setopt($c, CURLOPT_POSTFIELDS, $params_string);
-        } else if ($action == "delete") {
-            curl_setopt($c, CURLOPT_URL, $url);
-            curl_setopt($c, CURLOPT_RETURNTRANSFER, true);
-            curl_setopt($c, CURLOPT_CUSTOMREQUEST, "DELETE");
-            curl_setopt($c, CURLOPT_POSTFIELDS, $params_string);
-        }
-        $response = curl_exec($c);
-        if (strpos($response, "Session identifier") !== false) {
-            $this->debugLog("reset BrainAPI auth");
-            $this->sid = "";
-        }
-        $status_code = curl_getinfo($c, CURLINFO_HTTP_CODE);
-        curl_close($c);
-		if ($status_code != 200) {
+	    $this->query("SET NAMES utf8");
 
-		    $this->debugLog("BrainAPI http request failed with code " . $status_code . ": " . $url);
+	    $paramsString = $params ? '&' . http_build_query($params) : '';
+	    $url = "https://api.brain.com.ua/{$path}?{$paramsString}";
 
-		    if ($status_code == 429) {
-		        $this->debugLog("[BrainAPI] 429 Too Many Requests → backoff 2s");
+	    $this->debugLog(
+	        "BrainAPI request #" . self::$brainRequestCount . ": " . $url
+	    );
 
-		        sleep(2);
+	    $ch = curl_init();
+	    curl_setopt_array($ch, [
+	        CURLOPT_URL            => $url,
+	        CURLOPT_RETURNTRANSFER => true,
+	        CURLOPT_CONNECTTIMEOUT => 10,
+	        CURLOPT_TIMEOUT        => 30,
+	    ]);
 
-		        // скидаємо лічильники, щоб не залипати
-		        self::$brainRequestCount = 0;
-		        self::$brainWindowStart = microtime(true);
-		    }
+	    $response   = curl_exec($ch);
+	    $httpCode   = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+	    curl_close($ch);
 
-		    return ["status" => "error", "error_code" => "http:" . $status_code];
-		}
+	    if ($httpCode !== 200 || !$response) {
+	        $this->debugLog("BrainAPI HTTP error {$httpCode}: {$url}");
 
-        if (!$response) {
-            $this->debugLog("BrainAPI request failed: " . $url);
-            return ["status" => "error"];
-        }
-        $decoded = json_decode($response, true);
-        if (!$decoded) {
-            $this->debugLog("BrainAPI response: " . $response);
-            $this->debugLog("BrainAPI decode failed: " . $url);
-            return ["status" => "error"];
-        }
-        if (empty($decoded["status"])) {
-            $this->debugLog("BrainAPI response: " . $response);
-            if (!isset($decoded["error_code"]) || !isset($decoded["error_message"])) {
-                $this->debugLog("BrainAPI Bad response from " . $url . ", reponse: " . $response);
-                return ["status" => "error"];
-            }
-            $this->debugLog("BrainAPI Error " . $decoded["error_code"] . ": " . $decoded["error_message"] . " from " . $url);
-            return ["status" => "error"];
-        }
-        if (!isset($decoded["result"])) {
-            $this->debugLog("BrainAPI response: " . $response);
-            $this->debugLog("BrainAPI no result: " . print_r($decoded, true));
-            return ["status" => "error"];
-        }
-        return $decoded["result"];
-    }
-    
-    private function get($path, $params = [])
-    {
+	        if ($httpCode === 429) {
+	            $this->debugLog("[BrainAPI] 429 Too Many Requests → backoff 2s");
+	            sleep(2);
+	            self::$brainRequestCount = 0;
+	            self::$brainWindowStart  = microtime(true);
+	        }
 
-        $timeout = (int) $this->config->get("neoseo_brainapi_connect_timeout");
-        $try = 0;
-        while ($try <= 20) {
-            if (!$this->auth()) {
-                $this->debugLog("Авторизация не выполнена");
-                return false;
-            }
-            $response = $this->_get($path . "/" . $this->sid, $params);
-            if (isset($response["error_code"]) && $response["error_code"] == "http:503") {
-                $this->debugLog("Ошибка 503");
-                sleep($timeout);
-                $try++;
-            } else {
-                return $response;
-            }
-        }
-        $this->debugLog("Аварийное завершение синхронизации из-за 503-й ошибки");
-        exit;
-    }
-    
+	        return ['status' => 'error', 'error_code' => 'http:' . $httpCode];
+	    }
+
+	    $decoded = json_decode($response, true);
+
+	    if (!is_array($decoded)) {
+	        $this->debugLog("BrainAPI decode failed: {$response}");
+	        return ['status' => 'error'];
+	    }
+
+	    if (empty($decoded['status'])) {
+	        $errorCode = (int)($decoded['error_code'] ?? 0);
+
+	        $this->debugLog(
+	            "BrainAPI Error {$errorCode}: " . ($decoded['error_message'] ?? 'unknown')
+	        );
+
+	        // 🔴 SID протух / невалідний
+	        if (in_array($errorCode, [4, 5], true)) {
+	            $this->resetSid();
+	        }
+
+	        return ['status' => 'error', 'error_code' => $errorCode];
+	    }
+
+	    return $decoded['result'] ?? ['status' => 'error'];
+	}
+
+	private function get(string $path, array $params = [])
+	{
+	    $timeout = (int)$this->config->get('neoseo_brainapi_connect_timeout');
+	    $try = 0;
+
+	    while ($try <= 20) {
+
+	        if (!$this->auth()) {
+	            $this->debugLog('Авторизация не выполнена');
+	            return false;
+	        }
+
+	        $response = $this->_get($path . '/' . $this->sid, $params);
+
+	        // 503 → retry
+	        if (
+	            is_array($response) &&
+	            ($response['error_code'] ?? null) === 'http:503'
+	        ) {
+	            $this->debugLog('Ошибка 503 → retry');
+	            sleep($timeout);
+	            $try++;
+	            continue;
+	        }
+
+	        // SID error → очистили кеш → повтор auth
+	        if (
+	            is_array($response) &&
+	            in_array((int)($response['error_code'] ?? 0), [4, 5], true)
+	        ) {
+	            $this->debugLog('SID invalid → re-auth');
+	            $try++;
+	            continue;
+	        }
+
+	        return $response;
+	    }
+
+	    $this->debugLog('Аварийное завершение синхронизации (503 loop)');
+	    return false;
+	}
+
+	private function getRaw(string $path, array $params = [])
+	{
+	    if (!$this->auth()) {
+	        $this->debugLog('Авторизация не выполнена');
+	        return false;
+	    }
+
+	    $this->throttleBrainApi();
+
+	    $paramsString = $params ? '&' . http_build_query($params) : '';
+	    $url = "https://api.brain.com.ua/{$path}/{$this->sid}?{$paramsString}";
+
+	    $this->debugLog("BrainAPI RAW request: {$url}");
+
+	    $ch = curl_init();
+	    curl_setopt_array($ch, [
+	        CURLOPT_URL            => $url,
+	        CURLOPT_RETURNTRANSFER => true,
+	        CURLOPT_CONNECTTIMEOUT => 10,
+	        CURLOPT_TIMEOUT        => 30,
+	    ]);
+
+	    $response = curl_exec($ch);
+	    $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+	    curl_close($ch);
+
+	    if ($httpCode !== 200 || !$response) {
+	        $this->debugLog("BrainAPI RAW HTTP error {$httpCode}");
+	        return false;
+	    }
+
+	    $decoded = json_decode($response, true);
+
+	    if (!is_array($decoded)) {
+	        $this->debugLog("BrainAPI RAW decode failed: {$response}");
+	        return false;
+	    }
+
+	    if (isset($decoded['error_code']) && in_array((int)$decoded['error_code'], [4, 5], true)) {
+	        $this->debugLog("BrainAPI RAW SID invalid ({$decoded['error_code']})");
+	        $this->resetSid();
+	        return false;
+	    }
+
+	    return $decoded;
+	}
+
+	private function resetSid(): void
+	{
+	    $this->debugLog('[AUTH] Reset SID & cache');
+
+	    $this->sid = null;
+	    $this->cache->delete(self::SID_CACHE_KEY);
+	}
+
 	protected function throttleBrainApi(): void
 	{
 	    $now = microtime(true);
@@ -497,7 +590,6 @@ class ModelToolNeoseoBrainApi extends SoforpModel
 	    return $map;
 	}
 
-
 	private function ensureBrainCategory(array $data): void
 	{
 	    $sql = "
@@ -631,7 +723,7 @@ class ModelToolNeoseoBrainApi extends SoforpModel
 	
 	public function debugLog($message)
 	{	
-		//$this->log->write("debuger start");
+		//$this->debugLog("debuger start");
 	    if (!true) {
 	        return;
 	    }
@@ -671,6 +763,418 @@ class ModelToolNeoseoBrainApi extends SoforpModel
         $this->categories_parents[$category_id] = $query->row["parent_id"];
         $this->initCategoryParents($query->row["parent_id"]);
     }
+
+
+//JSON IMPORT START
+
+	/**
+	 * Повертає category_id по brain_category_id напряму з бази
+	 *
+	 * @param int $brain_category_id
+	 * @return int|null
+	 */
+	public function getCategoryIdByBrainCategory(int $brain_category_id): ?int
+	{
+	    $query = $this->db->query("
+	        SELECT category_id
+	        FROM " . DB_PREFIX . "brain_category
+	        WHERE brain_category_id = " . (int)$brain_category_id . "
+	        LIMIT 1
+	    ");
+
+	    if (!empty($query->row['category_id'])) {
+	        return (int)$query->row['category_id'];
+	    }
+
+	    return null;
+	}
+
+	/**
+	 * Fetch all Brain pricelists (JSON, full=0),
+	 * convert big JSON files to JSONL using existing converter,
+	 * and append results into DIR_LOGS/price.jsonl
+	 */
+	public function fetchAllPricelistsToJsonl(): void
+	{
+	    $targetIds = [
+	        13, 14, 29, 44, 45, 46, 48, 50, 54, 55, 57,
+	        6495, 8981, 9152, 24917, 37632, 37879,
+	        50773, 33988722, 8948
+	    ];
+
+	    if (!is_dir(DIR_LOGS)) {
+	        @mkdir(DIR_LOGS, 0775, true);
+	    }
+
+	    $finalJsonl = DIR_LOGS . 'price.jsonl';
+
+	    foreach ($targetIds as $targetId) {
+
+	        $this->debugLog("[PRICE] Request pricelist URL for targetID={$targetId}");
+
+			$response = $this->getRaw(
+			    "pricelists/{$targetId}/json",
+			    [
+			        'full' => 0,
+			        'lang' => 'ua'
+			    ]
+			);
+
+			if (!$response || empty($response['url'])) {
+			    $this->debugLog("[PRICE] Failed to get pricelist URL for targetID={$targetId}");
+			    continue;
+			}
+
+			$priceUrl = $response['url'];
+
+	        $tmpJson  = DIR_LOGS . "price_{$targetId}.json";
+	        $tmpJsonl = DIR_LOGS . "price_{$targetId}.jsonl";
+
+	        $this->debugLog("[PRICE] Downloading JSON pricelist: {$priceUrl}");
+
+	        // --- Streaming download of big JSON file
+	        $in  = fopen($priceUrl, 'r');
+	        $out = fopen($tmpJson, 'w');
+
+	        if (!$in || !$out) {
+	            $this->debugLog("[PRICE] Cannot open stream for targetID={$targetId}");
+	            @fclose($in);
+	            @fclose($out);
+	            continue;
+	        }
+
+	        while (!feof($in)) {
+	            $chunk = fread($in, 1024 * 1024); // 1MB
+	            if ($chunk === false) {
+	                break;
+	            }
+	            fwrite($out, $chunk);
+	        }
+
+	        fclose($in);
+	        fclose($out);
+
+	        $this->debugLog("[PRICE] Converting JSON → JSONL for targetID={$targetId}");
+
+	        // --- Convert big JSON to JSON Lines using existing logic
+	        try {
+	            $this->convertBigJsonToJsonLines($tmpJson, $tmpJsonl);
+	        } catch (\Throwable $e) {
+	            $this->debugLog(
+	                "[PRICE] Convert failed for targetID={$targetId}: " . $e->getMessage()
+	            );
+	            @unlink($tmpJson);
+	            continue;
+	        }
+
+	        // --- Append to final JSONL
+	        $this->debugLog("[PRICE] Appending JSONL to final file");
+
+	        $src = fopen($tmpJsonl, 'r');
+	        $dst = fopen($finalJsonl, 'ab');
+
+	        if ($src && $dst) {
+	            while (!feof($src)) {
+	                $line = fgets($src);
+	                if ($line !== false) {
+	                    fwrite($dst, $line);
+	                }
+	            }
+	        }
+
+	        fclose($src);
+	        fclose($dst);
+
+	        // --- Cleanup
+	        @unlink($tmpJson);
+	        @unlink($tmpJsonl);
+
+	        $this->debugLog("[PRICE] Done targetID={$targetId}");
+	    }
+
+	    $this->debugLog("[PRICE] All pricelists processed → {$finalJsonl}");
+	}
+
+
+	public function convertBigJsonToJsonLines(string $inputFile, string $outputFile): bool
+	{
+	    $in  = fopen($inputFile, 'r');
+	    $out = fopen($outputFile, 'w');
+
+	    if (!$in || !$out) {
+	        throw new \RuntimeException('Cannot open input or output file');
+	    }
+
+	    $buffer = '';
+	    $level = 0;
+	    $inString = false;
+	    $escape = false;
+	    $started = false; // чи ми вже всередині об'єкта товару
+
+	    while (!feof($in)) {
+	        $chunk = fread($in, 1024 * 1024); // 1MB
+	        if ($chunk === false || $chunk === '') {
+	            break;
+	        }
+
+	        $len = strlen($chunk);
+	        for ($i = 0; $i < $len; $i++) {
+	            $ch = $chunk[$i];
+
+	            // Обробка рядків та escape
+	            if ($inString) {
+	                if ($escape) {
+	                    $escape = false;
+	                } elseif ($ch === '\\') {
+	                    $escape = true;
+	                } elseif ($ch === '"') {
+	                    $inString = false;
+	                }
+	            } else {
+	                if ($ch === '"') {
+	                    $inString = true;
+	                }
+	            }
+
+	            // Рахуємо фігурні дужки ТІЛЬКИ якщо не в рядку
+	            if (!$inString) {
+	                if ($ch === '{') {
+	                    $level++;
+
+	                    // Рівень 2 = початок об'єкта товару:
+	                    // { "23": {  <-- оце воно
+	                    if ($level === 2) {
+	                        $buffer = '{';
+	                        $started = true;
+	                        continue; // не додаємо цей { вдруге
+	                    }
+	                } elseif ($ch === '}') {
+	                    if ($level === 2 && $started) {
+	                        // Кінець об'єкта товару
+	                        $buffer .= '}';
+	                        fwrite($out, $buffer . PHP_EOL);
+
+	                        $buffer = '';
+	                        $started = false;
+	                        $level--;
+	                        continue;
+	                    }
+	                    $level--;
+	                }
+	            }
+
+	            if ($started) {
+	                $buffer .= $ch;
+	            }
+	        }
+	    }
+
+	    fclose($in);
+	    fclose($out);
+
+	    return true;
+	}
+
+public function syncProductsFromJsonLines(string $filePath = "")
+{
+    if (!$filePath) { 
+        $filePath = DIR_LOGS . 'price.jsonl'; 
+    }
+
+    $this->debugLog('Start syncProductsFromJsonLines: ' . $filePath);
+
+    if (!is_file($filePath)) {
+        $this->debugLog('File not found: ' . $filePath);
+        return;
+    }
+	
+    $handle = fopen($filePath, 'r');
+    if (!$handle) {
+        $this->debugLog('Cannot open file: ' . $filePath);
+        return;
+    }
+
+    $i = 0;
+	
+	
+	//$this->debugLog('Start reading file: ' . $filePath);
+	
+    while (($line = fgets($handle)) !== false) {
+        $i++;
+
+        $line = trim($line);
+        if ($line === '') {
+            continue;
+        }
+		
+		//$this->debugLog('reading line: ' . $line);
+    
+		$product = json_decode($line, true);
+        if (!is_array($product) || empty($product['ProductID'])) {
+            $this->debugLog('[JSON][ERROR] Invalid JSON at line ' . $i);
+            continue;
+        }
+
+        $brain_product_id = (int)$product['ProductID'];
+
+        // ---- СТОК ----
+        $available = (int)($product['Available'] ?? 0);
+        $stock_status_id = $available ? 7 : 5; // 7 = в наявності, 5 = нема
+        $in_stock = ($stock_status_id === 7);
+
+        // ---- ЦІНА ----
+        $price = max(
+            (float)($product['RetailPrice'] ?? 0),
+            (float)($product['RecommendedPrice'] ?? 0)
+        );
+
+        if ($price < 50 && !empty($product['PriceUSD'])) {
+            $price = (int)((float)$product['PriceUSD'] * 43)*2; // заміни на свій курс
+        }
+		//$this->debugLog('before findOrCreateManufacturer: ' . $product['Vendor']);
+        // ---- ВИРОБНИК ----
+        // Тут бажано використовувати твій findOrCreateManufacturerByBrain(...)
+$manufacturer_id = $this->findOrCreateManufacturer(
+    (string)($product['Vendor'] ?? ''),
+    (int)($product['VendorID'] ?? 0)
+);
+
+        // ---- КАТЕГОРІЯ (ГАРАНТОВАНО ОТРИМУЄМО ID) ----
+        $category_id = $this->getOrCreateCategoryByBrain(
+            (int)($product['CategoryID'] ?? 0),
+            (string)($product['CategoryName'] ?? '')
+        );
+
+        if ($category_id <= 0) {
+            $this->debugLog('[Product][ERROR] Cannot resolve category for product ' . $brain_product_id);
+            continue;
+        }
+
+        // ---- ПЕРЕВІРКА ЛІНКУ ТОВАР ↔ BRAIN ----
+        $link = $this->query("
+            SELECT product_id
+            FROM pdp_product_to_brain_product
+            WHERE brain_product_id = " . (int)$brain_product_id . "
+            LIMIT 1
+        ");
+
+        /* ================= UPDATE ================= */
+        if (!empty($link->row['product_id'])) {
+
+            $product_id = (int)$link->row['product_id'];
+
+            $this->query("
+                UPDATE " . DB_PREFIX . "product SET
+                    model = '" . $this->db->escape($product['Article'] ?? '') . "',
+                    mpn = '" . $this->db->escape($product['Code'] ?? '') . "',
+                    price = '" . (float)$price . "',
+                    quantity = 100,
+                    manufacturer_id = " . (int)$manufacturer_id . ",
+                    status = 1,
+                    stock_status_id = " . (int)$stock_status_id . ",
+                    date_modified = NOW()
+                WHERE product_id = " . (int)$product_id . "
+            ");
+
+            foreach ($this->languages as $language_id) {
+                $this->query("
+                    UPDATE " . DB_PREFIX . "product_description SET
+                        pc_description = '" . $this->db->escape($product['Description'] ?? '') . "',
+                        name = '" . $this->db->escape($product['Name'] ?? '') . "',
+                        meta_title = '" . $this->db->escape($product['Name'] ?? '') . "',
+                        meta_keyword = '" . $this->db->escape($product['Name'] ?? '') . "'
+                    WHERE product_id = " . (int)$product_id . "
+                      AND language_id = " . (int)$language_id . "
+                ");
+            }
+
+            // Гарантуємо прив’язку до категорії
+            $this->ensureProductCategory($product_id, $category_id);
+
+            $this->query("
+                UPDATE pdp_product_to_brain_product SET
+                    warranty = '" . (int)($product['Warranty'] ?? 0) . "',
+                    last_available = NOW(),
+                    details_added = NOW()
+                WHERE brain_product_id = " . (int)$brain_product_id . "
+            ");
+
+        /* ================= INSERT ================= */
+        } else {
+
+            if (!$in_stock) {
+                $this->debugLog('[Product][SKIP INSERT] productID=' . $brain_product_id . ' not in stock');
+                continue;
+            }
+
+            $product_id = $this->addProduct([
+                'model'            => $product['Article'] ?? '',
+                'mpn'              => $product['Code'] ?? '',
+                'ean'              => '',
+                'weight'           => 0,
+                'price'            => (float)$price,
+                'quantity'         => 100,
+                'manufacturer_id'  => (int)$manufacturer_id,
+                'image'            => '',
+                'name'             => $product['Name'] ?? '',
+                'meta_description' => $product['Description'] ?? '',
+                'stock_status_id'  => (int)$stock_status_id,
+                'category_id'      => (int)$category_id
+            ]);
+
+            if ($product_id) {
+
+                // Гарантуємо прив’язку до категорії
+                $this->ensureProductCategory($product_id, $category_id);
+
+                $this->query("
+                    INSERT INTO pdp_product_to_brain_product SET
+                        product_id = " . (int)$product_id . ",
+                        brain_product_id = " . (int)$brain_product_id . ",
+                        warranty = '" . (int)($product['Warranty'] ?? 0) . "',
+                        last_available = NOW(),
+                        details_added = NOW()
+                ");
+            }
+        }
+
+        if (($i % 1000) === 0) {
+            $this->debugLog('Processed ' . $i . ' products...');
+        }
+    }
+
+    fclose($handle);
+
+    $this->debugLog('Finish syncProductsFromJsonLines. Total lines: ' . $i);
+}
+
+
+
+
+	public function syncProductsFromJSON()
+	{
+		$jsonFilePath = DIR_LOGS."price.json";
+	    $this->debugLog('Start syncProductsFromJSON: ' . $jsonFilePath);
+
+	    if (!is_file($jsonFilePath)) {
+	        $this->debugLog('JSON file not found: ' . $jsonFilePath);
+	        return;
+	    }
+
+	    $jsonlFilePath = DIR_LOGS. 'price.jsonl';
+
+	    // 1) Конвертація у JSON Lines
+	    $this->debugLog('Converting JSON to JSON Lines...');
+	    $this->convertBigJsonToJsonLines($jsonFilePath, $jsonlFilePath);
+	    $this->debugLog('Conversion finished: ' . $jsonlFilePath);
+
+	    // 2) Імпорт з JSON Lines
+	    $this->debugLog('Start import from JSON Lines...');
+	    $this->syncProductsFromJsonLines($jsonlFilePath);
+
+	    $this->debugLog('Finish syncProductsFromJSON');
+	}
+//JSON IMPORT END
 
     private function getCategoryIdByName($name, $parent_id)
     {
@@ -1187,8 +1691,15 @@ class ModelToolNeoseoBrainApi extends SoforpModel
         $this->debugLog("Синхронизация закончена");
     }
 
-	private function prepareProductImage(array $product, int $product_id = -1): string
+	private function prepareProductImage(array $product, int $product_id): string
 	{
+	    $this->debugLog('[Brain][Image] Queue prepare image for product_id=' . $product_id);
+
+	    if ($product_id <= 0) {
+	        $this->debugLog('[Brain][Image][SKIP] Invalid product_id');
+	        return '';
+	    }
+
 	    $image_url = '';
 
 	    if (!empty($product['full_image']) && strpos($product['full_image'], 'no-photo-api') === false) {
@@ -1198,21 +1709,63 @@ class ModelToolNeoseoBrainApi extends SoforpModel
 	    }
 
 	    if (!$image_url) {
+	        $this->debugLog('[Brain][Image][SKIP] No valid image URL');
 	        return '';
 	    }
 
-	    return $this->saveImage(
-	        DIR_IMAGE . 'catalog/',
-	        'products',
-	        $image_url,
-	        1,
-	        $product_id
-	    );
+	    // slug з назви
+	    $slug = $this->translit($product['name']);
+
+	    $targetDir  = 'catalog/products/';
+	    $targetName = 'product-' . $product_id . '-' . $slug; // БЕЗ розширення
+
+	    try {
+	        // Записуємо задачу в чергу
+	        $this->db->query("
+	            INSERT INTO pdp_image_queue
+	            SET
+	                product_id = " . (int)$product_id . ",
+	                source_url = '" . $this->db->escape($image_url) . "',
+	                target_dir = '" . $this->db->escape($targetDir) . "',
+	                target_name = '" . $this->db->escape($targetName) . "',
+	                status = 'pending',
+	                created_at = NOW()
+	        ");
+
+	        $this->debugLog('[Brain][Image][QUEUE] Added to queue (webp): ' . $image_url);
+
+	        // Повертаємо шлях до майбутнього .webp файлу
+	        return $targetDir . $targetName . '.webp';
+
+	    } catch (\Throwable $e) {
+	        $this->debugLog('[Brain][Image][ERROR] ' . $e->getMessage());
+	        return '';
+	    }
+	}
+
+	private function getStockStatusId(array $product): int
+	{
+	    if (empty($product['available']) || !is_array($product['available'])) {
+	        return 5; // немає в наявності
+	    }
+
+	    foreach ($product['available'] as $qty) {
+	        if ((int)$qty > 0) {
+	            return 7; // в наявності
+	        }
+	    }
+
+	    return 5; // немає в наявності
+	}
+
+	private function isInStock(array $product): bool
+	{
+	    return $this->getStockStatusId($product) === 7;
 	}
 
 	private function getManufacturerIdByBrainVendor(int $brain_vendor_id): int
 	{
-	    // 1. пробуємо знайти звʼязок
+	    // 1. пробуємо знайти існуючий звʼязок
 	    $query = $this->query("
 	        SELECT manufacturer_id
 	        FROM pdp_manufacturer_to_brain_vendor
@@ -1224,31 +1777,31 @@ class ModelToolNeoseoBrainApi extends SoforpModel
 	        return (int)$query->row['manufacturer_id'];
 	    }
 
-	    // 2. якщо нема — створюємо порожнього виробника
-	    $this->debugLog("Создаем нового производителя для brain_vendor_id=" . $brain_vendor_id);
+	    // 2. якщо нема — запускаємо синхронізацію виробників
+	    $this->debugLog(
+	        "Виробника для brain_vendor_id={$brain_vendor_id} не знайдено. Запускаємо syncManufacturer()"
+	    );
 
-	    $this->query("
-	        INSERT INTO " . DB_PREFIX . "manufacturer
-	        SET sort_order = 0
+	    $this->syncManufacturer();
+
+	    // 3. пробуємо знайти ще раз після синку
+	    $query = $this->query("
+	        SELECT manufacturer_id
+	        FROM pdp_manufacturer_to_brain_vendor
+	        WHERE brain_vendor_id = " . (int)$brain_vendor_id . "
+	        LIMIT 1
 	    ");
 
-	    $manufacturer_id = (int)$this->db->getLastId();
+	    if (!empty($query->row['manufacturer_id'])) {
+	        return (int)$query->row['manufacturer_id'];
+	    }
 
-	    // 3. привʼязка до магазину
-	    $this->query("
-	        INSERT INTO " . DB_PREFIX . "manufacturer_to_store
-	        SET manufacturer_id = " . (int)$manufacturer_id . ",
-	            store_id = " . (int)$this->config->get('config_store_id')
+	    // 4. якщо навіть після sync не зʼявився — логічна помилка
+	    $this->debugLog(
+	        "❌ Помилка: виробник Brain vendor_id={$brain_vendor_id} відсутній навіть після syncManufacturer()"
 	    );
 
-	    // 4. звʼязок з Brain
-	    $this->query("
-	        INSERT INTO pdp_manufacturer_to_brain_vendor
-	        SET manufacturer_id = " . (int)$manufacturer_id . ",
-	            brain_vendor_id = " . (int)$brain_vendor_id
-	    );
-
-	    return $manufacturer_id;
+	    return 0;
 	}
 
 	public function syncManufacturer()
@@ -1334,54 +1887,178 @@ class ModelToolNeoseoBrainApi extends SoforpModel
 	    $this->debugLog("Синхронізація виробників завершена");
 	}
 
+public function findOrCreateManufacturer(string $name, int $brain_vendor_id): int
+{
+    $name = trim($name);
+	//$this->debugLog('findOrCreateManufacturer: ' . $name);
+    // 1. Спочатку шукаємо по brain_vendor_id
+    if ($brain_vendor_id > 0) {
+        $q = $this->db->query("
+            SELECT manufacturer_id
+            FROM " . DB_PREFIX . "manufacturer_to_brain_vendor
+            WHERE brain_vendor_id = " . (int)$brain_vendor_id . "
+            LIMIT 1
+        ");
+
+        if (!empty($q->row['manufacturer_id'])) {
+            return (int)$q->row['manufacturer_id'];
+        }
+    }
+
+    // 2. Якщо не знайшли по brain_vendor_id — шукаємо по імені
+if ($name !== '') {
+
+    $q = $this->db->query("
+        SELECT manufacturer_id
+        FROM " . DB_PREFIX . "manufacturer
+        WHERE name COLLATE utf8_general_ci = '" . $this->db->escape($name) . "'
+        LIMIT 1
+    ");
+
+    if (!empty($q->row['manufacturer_id'])) {
+
+        $manufacturer_id = (int)$q->row['manufacturer_id'];
+
+        // 2.1 Якщо є brain_vendor_id — долінковуємо
+        if ($brain_vendor_id > 0) {
+
+            $link = $this->db->query("
+                SELECT manufacturer_id
+                FROM " . DB_PREFIX . "manufacturer_to_brain_vendor
+                WHERE manufacturer_id = " . (int)$manufacturer_id . "
+                  AND brain_vendor_id = " . (int)$brain_vendor_id . "
+                LIMIT 1
+            ");
+
+            if (empty($link->row)) {
+                $this->db->query("
+                    INSERT INTO " . DB_PREFIX . "manufacturer_to_brain_vendor SET
+                        manufacturer_id = " . (int)$manufacturer_id . ",
+                        brain_vendor_id = " . (int)$brain_vendor_id . "
+                ");
+            }
+        }
+
+        return $manufacturer_id;
+    }
+}
+
+
+    // 3. Якщо не знайшли — створюємо нового
+    if ($name === '') {
+        return 0; // нема імені — нема що створювати
+    }
+
+    $this->db->query("
+        INSERT INTO " . DB_PREFIX . "manufacturer SET
+            name = '" . $this->db->escape($name) . "',
+            sort_order = 0
+    ");
+
+    $manufacturer_id = (int)$this->db->getLastId();
+
+    if (!$manufacturer_id) {
+        return 0;
+    }
+
+    // 4. manufacturer_description (для всіх мов)
+    foreach ($this->languages as $language_id) {
+        $this->db->query("
+            INSERT INTO " . DB_PREFIX . "manufacturer_description SET
+                manufacturer_id = " . (int)$manufacturer_id . ",
+                language_id = " . (int)$language_id . ",
+                name = '" . $this->db->escape($name) . "',
+                description = ''
+        ");
+    }
+
+    // 5. manufacturer_to_store
+    $this->db->query("
+        INSERT INTO " . DB_PREFIX . "manufacturer_to_store SET
+            manufacturer_id = " . (int)$manufacturer_id . ",
+            store_id = 0
+    ");
+
+    // 6. manufacturer_to_brain_vendor
+    if ($brain_vendor_id > 0) {
+        $this->db->query("
+            INSERT INTO " . DB_PREFIX . "manufacturer_to_brain_vendor SET
+                manufacturer_id = " . (int)$manufacturer_id . ",
+                brain_vendor_id = " . (int)$brain_vendor_id . "
+        ");
+    }
+
+    $this->debugLog('[Manufacturer][ADD] Created manufacturer "' . $name . '" (ID=' . $manufacturer_id . ', brain_vendor_id=' . $brain_vendor_id . ')');
+
+    return $manufacturer_id;
+}
+
+
 	public function syncProducts()
 	{
-	    $this->debugLog("Старт синхронизации товаров (только sync=1)");
+	    $this->debugLog('Start syncProducts');
 
-	    // 1. беремо тільки категорії для синку товарів
-	    $query = $this->query("
+	    $categories = $this->query("
 	        SELECT brain_category_id, category_id
 	        FROM pdp_brain_category
 	        WHERE sync = 1
-	          AND category_id IS NOT NULL
+	          AND category_id > 0
 	    ");
 
-	    if (!$query->rows) {
-	        $this->debugLog("Нет категорий для синхронизации товаров");
+	    if (!$categories->rows) {
 	        return;
 	    }
 
-	    foreach ($query->rows as $row) {
+	    foreach ($categories->rows as $cat) {
 
-	        $brain_category_id = (int)$row['brain_category_id'];
-	        $category_id       = (int)$row['category_id'];
+	        $brain_category_id = (int)$cat['brain_category_id'];
+	        $category_id       = (int)$cat['category_id'];
 
 	        $products = $this->getProducts($brain_category_id);
+	        if (!$products) {
+	            continue;
+	        }
 
 	        foreach ($products as $product) {
 
-	            // ❌ архівні не чіпаємо взагалі
-	            if ((int)$product['is_archive'] === 1) {
-	                continue;
-	            }
+				// архівні ігноруємо повністю
+				if ((int)$product['is_archive'] === 1) {
+				    $this->debugLog('[Brain][Product] Skip archive productID=' . $product['productID']);
+				    continue;
+				}
+				//$stock_status_id = $this->getStockStatusId($product);
+				//$in_stock = ($stock_status_id === 7);
 
 	            $brain_product_id = (int)$product['productID'];
 
-	            // виробник
+	            // ---------- ЦІНА ----------
+	            $price = max(
+	                (float)$product['retail_price_uah'],
+	                (float)$product['recommendable_price']
+	            );
+
+	            if ($price < 50) {
+	                $price = ((float)$product['price']*43) * 2;
+	            }
+
+	            // ---------- ВИРОБНИК ----------
 	            $manufacturer_id = $this->getManufacturerIdByBrainVendor((int)$product['vendorID']);
 
-	            // перевірка існування товару
+	            // ---------- ПЕРЕВІРКА ----------
 	            $link = $this->query("
 	                SELECT product_id
 	                FROM pdp_product_to_brain_product
-	                WHERE brain_product_id = " . $brain_product_id
-	            );
+	                WHERE brain_product_id = " . $brain_product_id . "
+	                LIMIT 1
+	            ");
 
 	            /* ================= UPDATE ================= */
 	            if (!empty($link->row['product_id'])) {
 
 	                $product_id = (int)$link->row['product_id'];
-	                
+
+					$this->ensureProductIntegrity($product_id, $product, $category_id, $manufacturer_id, $price);
+
 
 	                $this->query("
 	                    UPDATE " . DB_PREFIX . "product SET
@@ -1389,11 +2066,11 @@ class ModelToolNeoseoBrainApi extends SoforpModel
 	                        mpn = '" . $this->db->escape($product['product_code']) . "',
 	                        ean = '" . $this->db->escape($product['EAN']) . "',
 	                        weight = '" . (float)$product['weight'] . "',
-	                        price = '" . (float)$product['price_uah'] . "',
+	                        price = '" . (float)$price . "',
 	                        quantity = '" . (int)$product['quantity_package_sale'] . "',
-	                        manufacturer_id = '" . (int)$manufacturer_id . "',
-	                        
-	                        status = 1,
+	                        manufacturer_id = " . (int)$manufacturer_id . ",
+	                        status = 0,
+	                        stock_status_id = 5,
 	                        date_modified = NOW()
 	                    WHERE product_id = " . $product_id
 	                );
@@ -1420,20 +2097,19 @@ class ModelToolNeoseoBrainApi extends SoforpModel
 	            /* ================= INSERT ================= */
 	            } else {
 
-	                $image = $this->prepareProductImage($product);
-
+					//$image = $this->prepareProductImage($product,$product_id);
 	                $product_id = $this->addProduct([
 	                    'model'           => $product['articul'],
 	                    'mpn'             => $product['product_code'],
 	                    'ean'             => $product['EAN'],
 	                    'weight'          => (float)$product['weight'],
-	                    'price'           => (float)$product['price_uah'],
+	                    'price'           => (float)$price,
 	                    'quantity'        => (int)$product['quantity_package_sale'],
 	                    'manufacturer_id' => $manufacturer_id,
-	                    'status'          => 1,
-	                    'image'           => $image,
+	                    //'image'           => $image,
 	                    'name'            => $product['name'],
-	                    'description'     => $product['brief_description'],
+	                    'meta_description'=> $product['brief_description'],
+	                    'stock_status_id' => 5,
 	                    'category_id'     => $category_id
 	                ]);
 
@@ -1445,12 +2121,638 @@ class ModelToolNeoseoBrainApi extends SoforpModel
 	                            warranty = '" . $this->db->escape($product['warranty']) . "',
 	                            last_available = NOW()
 	                    ");
+	                    
 	                }
 	            }
 	        }
 	    }
 
-	    $this->debugLog("Синхронизация товаров завершена");
+	    $this->debugLog('Finish syncProducts');
+	}
+
+protected function ensureProductIntegrity($product_id, $product, $category_id, $manufacturer_id, $price)
+{
+    // 1. product
+    $q = $this->query("SELECT product_id FROM " . DB_PREFIX . "product WHERE product_id = " . (int)$product_id . " LIMIT 1");
+    if (!$q->num_rows) {
+        $this->query("
+            INSERT INTO " . DB_PREFIX . "product SET
+                product_id = " . (int)$product_id . ",
+                model = '" . $this->db->escape($product['articul']) . "',
+                mpn = '" . $this->db->escape($product['product_code']) . "',
+                ean = '" . $this->db->escape($product['EAN']) . "',
+                weight = '" . (float)$product['weight'] . "',
+                price = '" . (float)$price . "',
+                quantity = '" . (int)$product['quantity_package_sale'] . "',
+                manufacturer_id = " . (int)$manufacturer_id . ",
+                status = 0,
+                stock_status_id = 5,
+                date_added = NOW(),
+                date_modified = NOW()
+        ");
+    }
+
+    // 2. product_description для кожної мови
+    foreach ($this->languages as $language_id) {
+        $qd = $this->query("
+            SELECT product_id FROM " . DB_PREFIX . "product_description
+            WHERE product_id = " . (int)$product_id . " AND language_id = " . (int)$language_id . " LIMIT 1
+        ");
+
+        if (!$qd->num_rows) {
+            $this->query("
+                INSERT INTO " . DB_PREFIX . "product_description SET
+                    product_id = " . (int)$product_id . ",
+                    language_id = " . (int)$language_id . ",
+                    name = '" . $this->db->escape($product['name']) . "',
+                    meta_title = '" . $this->db->escape($product['name']) . "',
+                    meta_description = '" . $this->db->escape($product['brief_description']) . "',
+                    meta_keyword = '" . $this->db->escape($product['name']) . "'
+            ");
+        }
+    }
+
+    // 3. product_to_category
+    $qc = $this->query("
+        SELECT product_id FROM " . DB_PREFIX . "product_to_category
+        WHERE product_id = " . (int)$product_id . " AND category_id = " . (int)$category_id . " LIMIT 1
+    ");
+
+    if (!$qc->num_rows) {
+        $this->query("
+            INSERT INTO " . DB_PREFIX . "product_to_category SET
+                product_id = " . (int)$product_id . ",
+                category_id = " . (int)$category_id . "
+        ");
+    }
+
+    // 4. product_to_store (обовʼязково для OC)
+    $qs = $this->query("
+        SELECT product_id FROM " . DB_PREFIX . "product_to_store
+        WHERE product_id = " . (int)$product_id . " AND store_id = 0 LIMIT 1
+    ");
+
+    if (!$qs->num_rows) {
+        $this->query("
+            INSERT INTO " . DB_PREFIX . "product_to_store SET
+                product_id = " . (int)$product_id . ",
+                store_id = 0
+        ");
+    }
+}
+
+
+	/**
+	 * Повертає масив product_id, які не мають жодної прив'язаної категорії
+	 * @return int[]
+	 */
+	public function getProductsWithoutCategory(): array
+	{
+		$query = $this->query("
+		    SELECT p.product_id
+		    FROM " . DB_PREFIX . "product p
+		    LEFT JOIN " . DB_PREFIX . "product_to_category pc 
+		        ON pc.product_id = p.product_id
+		    LEFT JOIN " . DB_PREFIX . "product_description pd
+		        ON pd.product_id = p.product_id
+		    WHERE 
+		        (
+		            pc.category_id IS NULL
+		            OR pc.category_id = ''
+		            OR pc.category_id = 0
+		        )
+		      OR (
+		            pd.pc_description IS NULL
+		            OR TRIM(pd.description) = ''
+		          )
+		       OR (
+		       	pd.name IS NULL
+		            OR TRIM(pd.name) = ''
+		       ) OR p.image = ''
+		");
+
+		if (!$query->rows) {
+			return [];
+		}
+
+		return array_map('intval', array_column($query->rows, 'product_id'));
+	}
+
+
+
+	public function syncProductDetails($no_category_ids = [])
+	{
+		$this->debugLog('Start syncProductDetails');
+		
+
+		// 0. Беремо всі product_id без категорій
+		
+
+		if (empty($no_category_ids)) {
+			$this->debugLog('No additional products syncProductDetails.');
+			// НЕ return; — просто працюємо далі
+			//$no_category_ids = $this->getProductsWithoutCategory();
+		}elseif (is_string($no_category_ids)) {
+		    $no_category_ids = [$no_category_ids];
+		} elseif (!is_array($no_category_ids)) {
+		    // На всяк випадок
+		    $no_category_ids = (array)$no_category_ids;
+		}
+		
+	    // 2. Беремо тільки ті, що ще не оновлювались і є в цьому списку
+		$products = $this->query("
+			SELECT product_id, brain_product_id
+			FROM " . DB_PREFIX . "product_to_brain_product
+			WHERE ".($no_category_ids?"product_id IN (" . implode(',', $no_category_ids) . ") OR ":"")."
+			
+			details_added IS NULL OR details_added <= NOW() - INTERVAL 2 DAY ORDER BY details_added ASC
+		");
+
+
+	    if (!$products->rows) {
+	        $this->debugLog('No products to update.');
+	        return;
+	    }
+
+	    $delay = 0.1; // ~3 запити/сек (1/3 ≈ 0.333)
+	    
+	    foreach ($products->rows as $row) {
+	        $brain_product_id = (int)$row['brain_product_id'];
+	        $product_id       = (int)$row['product_id'];
+
+	        // Дотримуємося throttle
+	        usleep((int)($delay * 1000000));
+
+	        $this->debugLog('[Brain][ProductDetails] Fetching productID=' . $brain_product_id);
+
+			$product_data = $this->getBrainProduct($brain_product_id);
+
+			// Якщо API повернув помилку 31 (Incorrect product)
+			if (isset($product_data['error_code']) && (int)$product_data['error_code'] === 31) {
+
+				$this->debugLog('[Brain][ProductDetails][DELETE] Removing brain_product_id=' . $brain_product_id . ' due to API error 31');
+
+				// Видаляємо тільки зв'язок з Brain
+				$this->query("
+					DELETE FROM " . DB_PREFIX . "product_to_brain_product
+					WHERE brain_product_id = " . $brain_product_id . "
+				");
+
+				continue; // переходимо до наступного товару
+			}
+
+			if (!$product_data) {
+				$this->debugLog('[Brain][ProductDetails][ERROR] Failed to fetch productID=' . $brain_product_id);
+				continue;
+			}
+
+			
+			// ---------- КАТЕГОРІЯ ----------
+			if (!empty($product_data['categoryID'])) {
+				$category_id = (int)$this->getCategoryIdByBrainCategory((int)$product_data['categoryID']);
+
+				if ($category_id > 0) {
+					$this->ensureProductCategory($product_id, $category_id);
+				} else {
+					$this->debugLog('[Brain][ProductDetails][WARN] Category not found for productID=' . $product_id);
+				}
+			}
+
+
+	        // ---------- ЦІНА ----------
+	        $price = max(
+	            (float)$product_data['retail_price_uah'],
+	            (float)$product_data['recommendable_price']
+	        );
+	        if ($price < 75) {
+	            $price = ((float)$product_data['price']*43) * 2;
+	        }
+
+	        // ---------- ВИРОБНИК ----------
+	        $manufacturer_id = $this->getManufacturerIdByBrainVendor((int)$product_data['vendorID']);
+
+	        // ---------- СТАТУС ТОВАРУ ----------
+	        $stock_status_id = $this->getStockStatusId($product_data);
+	        $in_stock = ($stock_status_id === 7);
+
+	        // ---------- ОНОВЛЕННЯ ТОВАРУ ----------
+	        $this->query("
+	            UPDATE " . DB_PREFIX . "product SET
+	                model = '" . $this->db->escape($product_data['articul']) . "',
+	                mpn = '" . $this->db->escape($product_data['product_code']) . "',
+	                ean = '" . $this->db->escape($product_data['EAN']) . "',
+	                weight = '" . (float)$product_data['weight'] . "',
+	                price = '" . (float)$price . "',
+	                ".($in_stock?'status = 1,':'')."
+	                quantity = '".((int)$stock_status_id==7?'101':'0')."',
+	                manufacturer_id = " . (int)$manufacturer_id . ",
+	                stock_status_id = " . (int)$stock_status_id . ",
+	                date_modified = NOW()
+	            WHERE product_id = " . $product_id
+	        );
+
+	        foreach ($this->languages as $language_id) {
+	            $this->query("
+	                UPDATE " . DB_PREFIX . "product_description SET
+	                	pc_description = '" . $this->db->escape($product_data['description']) . "',
+	                    name = '" . $this->db->escape($product_data['name']) . "',
+	                    meta_title = '" . $this->db->escape($product_data['name']) . "',
+	                    meta_description = '".$this->db->escape($product_data['brief_description'])."',
+	                    meta_keyword = '" . $this->db->escape($product_data['name']) . "'
+	                WHERE product_id = " . $product_id . "
+	                  AND language_id = " . (int)$language_id
+	            );
+	        }
+
+	        // ---------- ЗОБРАЖЕННЯ ----------
+	        if($in_stock){$image_file = $this->prepareProductImage($product_data, $product_id);}
+	        
+	        if (isset($image_file)&&$image_file) {
+	            $this->query("
+	                UPDATE " . DB_PREFIX . "product SET
+	                    image = '" . $this->db->escape($image_file) . "'
+	                WHERE product_id = " . $product_id
+	            );
+	        }
+
+	        // ---------- АТРИБУТИ ----------
+	        if (!empty($product_data['options']) && is_array($product_data['options'])) {
+	            $attr_names = $attr_values = [];
+	            foreach ($product_data['options'] as $option) {
+	                foreach ($this->languages as $lang_code => $lang_id) {
+	                    $attr_names[$lang_id] = $option['name'];
+	                    $attr_values[$lang_id] = $option['value'];
+	                }
+	                $this->setProductAttribute($product_id, $attr_names, $attr_values);
+	            }
+	        }
+
+	        // ---------- UPDATE pdp_product_to_brain_product ----------
+	        $this->query("
+	            UPDATE " . DB_PREFIX . "product_to_brain_product SET
+	                warranty = '" . $this->db->escape($product_data['warranty']) . "',
+	                last_available = NOW(),
+	                details_added = NOW()
+	            WHERE brain_product_id = " . $brain_product_id
+	        );
+
+	        $this->debugLog('[Brain][ProductDetails][OK] Updated productID=' . $product_id);
+	    }
+
+	    $this->debugLog('Finish syncProductDetails');
+	}
+
+	public function markProductsWithMissingImages()
+	{
+		$this->debugLog('Start markProductsWithMissingImages');
+
+		// 1. Беремо всі товари
+		$products = $this->query("
+			SELECT product_id, image
+			FROM " . DB_PREFIX . "product
+		");
+
+		if (!$products->rows) {
+			$this->debugLog('No products found.');
+			return;
+		}
+
+		$affected = 0;
+
+		foreach ($products->rows as $row) {
+			$product_id = (int)$row['product_id'];
+			$image      = trim((string)$row['image']);
+
+			$has_image_file = false;
+
+			if ($image !== '') {
+				$full_path = DIR_IMAGE . $image;
+				if (is_file($full_path)) {
+					$has_image_file = true;
+				}
+			}
+
+			// 2. Якщо картинки немає або файл битий
+			if (!$has_image_file) {
+
+				// Скидаємо details_added у NULL
+				$this->query("
+					UPDATE " . DB_PREFIX . "product_to_brain_product
+					SET details_added = NULL
+					WHERE product_id = " . $product_id . "
+				");
+
+				$affected++;
+			}
+		}
+
+		$this->debugLog('Finish markProductsWithMissingImages. Affected: ' . $affected);
+	}
+
+
+	protected function getOrCreateCategoryByBrain(int $brain_category_id, string $name): int
+	{
+		$name = trim($name);
+
+		if ($brain_category_id <= 0 && $name === '') {
+			return 0;
+		}
+
+		// 1. Шукаємо по brain_category_id
+		if ($brain_category_id > 0) {
+			$q = $this->db->query("
+				SELECT category_id
+				FROM pdp_category_to_brain_category
+				WHERE brain_category_id = " . (int)$brain_category_id . "
+				LIMIT 1
+			");
+
+			if (!empty($q->row['category_id'])) {
+				return (int)$q->row['category_id'];
+			}
+		}
+
+		// 2. Шукаємо по імені (case-insensitive)
+		if ($name !== '') {
+			$q = $this->db->query("
+				SELECT cd.category_id
+				FROM " . DB_PREFIX . "category_description cd
+				WHERE LCASE(cd.name) = '" . $this->db->escape(mb_strtolower($name)) . "'
+				LIMIT 1
+			");
+
+			if (!empty($q->row['category_id'])) {
+				$category_id = (int)$q->row['category_id'];
+
+				// Додаємо зв’язок з brain, якщо його ще нема
+				if ($brain_category_id > 0) {
+					$this->db->query("
+						INSERT IGNORE INTO pdp_category_to_brain_category SET
+							category_id = " . (int)$category_id . ",
+							brain_category_id = " . (int)$brain_category_id . "
+					");
+				}
+
+				return $category_id;
+			}
+		}
+
+		// 3. Створюємо нову категорію
+		$this->db->query("
+			INSERT INTO " . DB_PREFIX . "category SET
+				parent_id = 0,
+				`top` = 1,
+				`column` = 1,
+				sort_order = 0,
+				status = 1,
+				date_added = NOW(),
+				date_modified = NOW()
+		");
+
+		$category_id = (int)$this->db->getLastId();
+
+		if (!$category_id) {
+			return 0;
+		}
+
+		// 4. category_description для всіх мов
+		foreach ($this->languages as $language_id) {
+			$this->db->query("
+				INSERT INTO " . DB_PREFIX . "category_description SET
+					category_id = " . (int)$category_id . ",
+					language_id = " . (int)$language_id . ",
+					name = '" . $this->db->escape($name) . "',
+					description = '',
+					meta_title = '" . $this->db->escape($name) . "',
+					meta_description = '',
+					meta_keyword = ''
+			");
+		}
+
+		// 5. category_to_store (прив’язка до магазину 0)
+		$this->db->query("
+			INSERT INTO " . DB_PREFIX . "category_to_store SET
+				category_id = " . (int)$category_id . ",
+				store_id = 0
+		");
+
+		// 6. category_path (для кореневої категорії)
+		$this->db->query("
+			INSERT INTO " . DB_PREFIX . "category_path SET
+				category_id = " . (int)$category_id . ",
+				path_id = " . (int)$category_id . ",
+				level = 0
+		");
+
+		// 7. Зв’язок з brain
+		if ($brain_category_id > 0) {
+			$this->db->query("
+				INSERT INTO pdp_category_to_brain_category SET
+					category_id = " . (int)$category_id . ",
+					brain_category_id = " . (int)$brain_category_id . "
+			");
+		}
+
+		$this->debugLog('[Category][ADD] Created new category: ' . $name . ' (ID=' . $category_id . ', brain=' . $brain_category_id . ')');
+
+		return $category_id;
+	}
+
+
+	/**
+	 * Прив'язує товар до категорії, якщо прив'язки ще нема
+	 */
+	protected function ensureProductCategory(int $product_id, int $category_id): void
+	{
+		if ($category_id <= 0) {
+			return;
+		}
+
+		$check = $this->query("
+			SELECT 1
+			FROM " . DB_PREFIX . "product_to_category
+			WHERE product_id = " . (int)$product_id . "
+			  AND category_id = " . (int)$category_id . "
+			LIMIT 1
+		");
+
+		if ($check->num_rows) {
+			return; // вже є прив'язка
+		}
+
+		$this->query("
+			INSERT INTO " . DB_PREFIX . "product_to_category
+			SET product_id = " . (int)$product_id . ",
+				category_id = " . (int)$category_id . "
+		");
+	}
+
+
+	public function syncProductDetailsEmptyDescription()
+	{
+	    $this->debugLog('Start syncProductDetailsEmptyDescription');
+
+	    // 1. Знаходимо товари з порожнім описом
+	    $products = $this->query("
+	        SELECT DISTINCT p.product_id, pbp.brain_product_id
+	        FROM " . DB_PREFIX . "product p
+	        INNER JOIN " . DB_PREFIX . "product_description pd 
+	            ON p.product_id = pd.product_id
+	        INNER JOIN " . DB_PREFIX . "product_to_brain_product pbp
+	            ON pbp.product_id = p.product_id
+	        WHERE (pd.pc_description = '' OR pd.pc_description IS NULL OR LENGTH(pd.pc_description) < 1)
+	    ");
+
+	    if (!$products->rows) {
+	        $this->debugLog('No products with empty description to update.');
+	        return;
+	    }
+
+	    $delay = 0.35; // ~3 запити/сек
+
+	    foreach ($products->rows as $row) {
+	        $brain_product_id = (int)$row['brain_product_id'];
+	        $product_id       = (int)$row['product_id'];
+
+	        usleep((int)($delay * 1000000));
+
+	        $this->debugLog('[Brain][ProductDetails] Fetching productID=' . $brain_product_id);
+
+	        $product_data = $this->getBrainProduct($brain_product_id);
+	        if (!$product_data) {
+	            $this->debugLog('[Brain][ProductDetails][ERROR] Failed to fetch productID=' . $brain_product_id);
+	            continue;
+	        }
+
+	        // ---------- ЦІНА ----------
+	        $price = max(
+	            (float)$product_data['retail_price_uah'],
+	            (float)$product_data['recommendable_price']
+	        );
+	        if ($price < 50) {
+	            $price = (float)$product_data['price_uah'] * 2;
+	        }
+
+	        // ---------- ВИРОБНИК ----------
+	        $manufacturer_id = $this->getManufacturerIdByBrainVendor((int)$product_data['vendorID']);
+
+	        // ---------- СТАТУС ТОВАРУ ----------
+	        $stock_status_id = $this->getStockStatusId($product_data);
+
+	        // ---------- ОНОВЛЕННЯ ТОВАРУ ----------
+	        $this->query("
+	            UPDATE " . DB_PREFIX . "product SET
+	                model = '" . $this->db->escape($product_data['articul']) . "',
+	                mpn = '" . $this->db->escape($product_data['product_code']) . "',
+	                ean = '" . $this->db->escape($product_data['EAN']) . "',
+	                weight = '" . (float)$product_data['weight'] . "',
+	                price = '" . (float)$price . "',
+	                quantity = '100',
+	                manufacturer_id = " . (int)$manufacturer_id . ",
+	                status = 1,
+	                stock_status_id = " . (int)$stock_status_id . ",
+	                date_modified = NOW()
+	            WHERE product_id = " . (int)$product_id
+	        );
+
+	        foreach ($this->languages as $language_id) {
+	            $this->query("
+	                UPDATE " . DB_PREFIX . "product_description SET
+	                    pc_description = '" . $this->db->escape($product_data['description']) . "',
+	                    name = '" . $this->db->escape($product_data['name']) . "',
+	                    meta_title = '" . $this->db->escape($product_data['name']) . "',
+	                    meta_keyword = '" . $this->db->escape($product_data['name']) . "'
+	                WHERE product_id = " . (int)$product_id . "
+	                  AND language_id = " . (int)$language_id
+	            );
+	        }
+
+	        // ---------- ЗОБРАЖЕННЯ ----------
+	        $image_file = $this->prepareProductImage($product_data, $product_id);
+	        if ($image_file) {
+	            $this->query("
+	                UPDATE " . DB_PREFIX . "product SET
+	                    image = '" . $this->db->escape('catalog/products/' . $image_file) . "'
+	                WHERE product_id = " . (int)$product_id
+	            );
+	        }
+
+	        // ---------- АТРИБУТИ ----------
+	        if (!empty($product_data['options']) && is_array($product_data['options'])) {
+	            $attr_names = $attr_values = [];
+	            foreach ($product_data['options'] as $option) {
+	                foreach ($this->languages as $lang_code => $lang_id) {
+	                    $attr_names[$lang_id]  = $option['name'];
+	                    $attr_values[$lang_id] = $option['value'];
+	                }
+	                $this->setProductAttribute($product_id, $attr_names, $attr_values);
+	            }
+	        }
+
+	        // ---------- UPDATE product_to_brain_product ----------
+	        $this->query("
+	            UPDATE " . DB_PREFIX . "product_to_brain_product SET
+	                warranty = '" . $this->db->escape($product_data['warranty']) . "',
+	                last_available = NOW(),
+	                details_added = NOW()
+	            WHERE brain_product_id = " . (int)$brain_product_id
+	        );
+
+	        $this->debugLog('[Brain][ProductDetails][OK] Updated productID=' . $product_id);
+	    }
+
+	    $this->debugLog('Finish syncProductDetailsEmptyDescription');
+	}
+
+	private function addProduct(array $data): int
+	{
+	    $this->query("
+	        INSERT INTO " . DB_PREFIX . "product SET
+	            model = '" . $this->db->escape($data['model']) . "',
+	            mpn = '" . $this->db->escape($data['mpn']) . "',
+	            ean = '" . $this->db->escape($data['ean']) . "',
+	            weight = '" . (float)$data['weight'] . "',
+	            price = '" . (float)$data['price'] . "',
+	            quantity = '" . (int)$data['quantity'] . "',
+	            manufacturer_id = " . (int)$data['manufacturer_id'] . ",
+	            image = '" . $this->db->escape($data['image']) . "',
+	            status = 0,
+	            stock_status_id = " . (int)$data['stock_status_id'] . ",
+	            date_added = NOW(),
+	            date_modified = NOW()
+	    ");
+
+	    $product_id = (int)$this->db->getLastId();
+	    if (!$product_id) {
+	        return 0;
+	    }
+
+	    foreach ($this->languages as $language_id) {
+	        $this->query("
+	            INSERT INTO " . DB_PREFIX . "product_description SET
+	                product_id = " . $product_id . ",
+	                language_id = " . (int)$language_id . ",
+	                name = '" . $this->db->escape($data['name']) . "',
+	                description = '',
+	                meta_title = '" . $this->db->escape($data['name']) . "',
+	                meta_description = '" . $this->db->escape($data['meta_description']) . "',
+	                meta_keyword = '" . $this->db->escape($data['name']) . "'
+	        ");
+	    }
+
+	    $this->query("
+	        INSERT INTO " . DB_PREFIX . "product_to_category SET
+	            product_id = " . $product_id . ",
+	            category_id = " . (int)$data['category_id']
+	    );
+
+	    $this->query("
+	        INSERT INTO " . DB_PREFIX . "product_to_store SET
+	            product_id = " . $product_id . ",
+	            store_id = " . (int)$this->config->get('config_store_id')
+	    );
+
+	    return $product_id;
 	}
 
 	protected function findManufacturerByName(string $name): int
@@ -1473,58 +2775,376 @@ class ModelToolNeoseoBrainApi extends SoforpModel
         $this->syncProducts();
     }
 
-	private function getProducts($category_id, $offset = 0)
+	private function getProducts(int $category_id, int $offset = 0): array
 	{
 	    $products = [];
 
 	    $params = [
-	        "lang"   => $this->safeLanguageCode(),
-	        "limit"  => 100,
-	        "offset" => $offset,
-	        "sortby" => "productID",
-	        "order"  => "asc"
+	        'lang'   => $this->safeLanguageCode(),
+	        'limit'  => 100,
+	        'offset' => $offset,
+	        'sortby' => 'productID',
+	        'order'  => 'asc'
 	    ];
 
-	    // Перший запит
-	    $products_data = $this->get("products/" . (int)$category_id, $params);
+	    // --- перший запит ---
+	    $products_data = $this->get('products/' . $category_id, $params);
 
+	    // ❌ реальна помилка API
 	    if (
-	        !isset($products_data['status']) ||
-	        (int)$products_data['status'] !== 1 ||
-	        empty($products_data['result']['list'])
+	        !is_array($products_data) ||
+	        isset($products_data['status']) && $products_data['status'] === 'error'
 	    ) {
-	        $this->debugLog("Товары не получены для категории " . $category_id);
+	        $this->debugLog("❌ Brain API error для категорії {$category_id}");
 	        return [];
 	    }
 
-	    $products = $products_data['result']['list'];
-	    $count    = (int)$products_data['result']['count'];
-	    $offset  += count($products);
+	    $count = (int)($products_data['count'] ?? 0);
 
-	    $this->debugLog("Получено {$offset} товаров из {$count} (начальный запрос)");
+	    // ✅ категорія без товарів — це НОРМА
+	    if ($count === 0) {
+	        $this->debugLog("Категорія {$category_id} не містить товарів");
+	        return [];
+	    }
 
-	    // Основний цикл пагінації
+	    $list = $products_data['list'] ?? [];
+
+	    if (!is_array($list)) {
+	        $this->debugLog("❌ Некоректний формат list для категорії {$category_id}");
+	        return [];
+	    }
+
+	    $products = $list;
+	    $offset  += count($list);
+
+	    $this->debugLog("Отримано {$offset} / {$count} товарів (перший запит)");
+
+	    // --- пагінація ---
 	    while ($offset < $count) {
-	        sleep(1); // пауза 1 секунда між запитами
+	        sleep(1);
 
 	        $params['offset'] = $offset;
-	        $products_data = $this->get("products/" . (int)$category_id, $params);
+	        $products_data = $this->get('products/' . $category_id, $params);
 
-	        if (empty($products_data['result']['list'])) {
-	            $this->debugLog("Больше товаров не найдено для категории " . $category_id);
+	        if (
+	            !is_array($products_data) ||
+	            isset($products_data['status']) && $products_data['status'] === 'error' ||
+	            empty($products_data['list'])
+	        ) {
+	            $this->debugLog("Пагінація завершена для категорії {$category_id}");
 	            break;
 	        }
 
-	        $products = array_merge($products, $products_data['result']['list']);
-	        $offset += count($products_data['result']['list']);
+	        $batch = $products_data['list'];
 
-	        $this->debugLog("Получено {$offset} товаров из {$count}");
+	        $products = array_merge($products, $batch);
+	        $offset  += count($batch);
+
+	        $this->debugLog("Отримано {$offset} / {$count} товарів");
 	    }
 
-	    $this->debugLog("Все товары получены для категории {$category_id} (всего: {$count})");
+	    $this->debugLog("✔ Всі товари отримані для категорії {$category_id} (усього {$count})");
 
 	    return $products;
 	}
+
+public function processImageQueueAsync(int $limit = 50, int $workers = 10): void
+{
+    $this->debugLog('[Brain][ImageQueue] Start ASYNC processing loop');
+
+    while (true) {
+        // Безпечний SELECT pending
+        $query = $this->safeQuery(" SELECT q.* FROM pdp_image_queue q INNER JOIN " . DB_PREFIX . "product p ON p.product_id = q.product_id WHERE q.status = 'pending' AND p.status = '1' AND p.stock_status_id = '7' ORDER BY q.id ASC LIMIT " . (int)$limit
+        );
+
+        if (!$query->num_rows) {
+            $this->debugLog('[Brain][ImageQueue] No more pending tasks, exit.');
+            break;
+        }
+
+        $tasks = $query->rows;
+
+        // Помічаємо як processing
+        $ids = array_map(fn($r) => (int)$r['id'], $tasks);
+        $this->safeQuery("
+            UPDATE pdp_image_queue
+            SET status = 'processing', updated_at = NOW()
+            WHERE id IN (" . implode(',', $ids) . ")
+        ");
+
+        // Ділимо задачі між воркерами
+        $chunks = array_chunk($tasks, max(1, ceil(count($tasks) / $workers)));
+
+        foreach ($chunks as $chunk) {
+            $pid = pcntl_fork();
+
+            if ($pid == -1) {
+                $this->debugLog('[Brain][ImageQueue][ERROR] Cannot fork process');
+                continue;
+            }
+
+            if ($pid === 0) {
+                // Child process — створюємо нове DB-з'єднання
+                $childDb = new DB(DB_DRIVER, DB_HOSTNAME, DB_USERNAME, DB_PASSWORD, DB_DATABASE, DB_PORT);
+
+                foreach ($chunk as $task) {
+                    $taskId = (int)$task['id'];
+
+                    try {
+                        $this->debugLog('[Brain][ImageQueue] Child processing task #' . $taskId);
+
+                        $result = $this->saveImage(
+                            DIR_IMAGE . $task['target_dir'],
+                            $task['target_name'],
+                            $task['source_url'],
+                            0,
+                            -1
+                        );
+
+                        if (!$result) {
+                            throw new \Exception('saveImage returned false');
+                        }
+
+                        $childDb->query("
+                            UPDATE pdp_image_queue
+                            SET status = 'done', updated_at = NOW(), error = NULL
+                            WHERE id = " . $taskId
+                        );
+
+                        $this->debugLog('[Brain][ImageQueue][OK] Task #' . $taskId . ' saved as ' . $result);
+
+                    } catch (\Throwable $e) {
+                        $childDb->query("
+                            UPDATE pdp_image_queue
+                            SET status = 'error', updated_at = NOW(), error = '" . $childDb->escape($e->getMessage()) . "'
+                            WHERE id = " . $taskId
+                        );
+
+                        $this->debugLog('[Brain][ImageQueue][ERROR] Task #' . $taskId . ': ' . $e->getMessage());
+                    }
+                }
+
+                exit(0); // завершення child
+            }
+        }
+
+        // Чекаємо завершення всіх дітей
+        while (pcntl_wait($status) > 0) {}
+
+        $this->debugLog('[Brain][ImageQueue] Batch finished, fetching next...');
+    }
+
+    $this->debugLog('[Brain][ImageQueue] ASYNC processing fully finished');
+}
+
+// Безпечна обгортка для SELECT/UPDATE
+private function safeQuery(string $sql)
+{
+    try {
+        return $this->db->query($sql);
+    } catch (\Exception $e) {
+        if (strpos($e->getMessage(), 'Server has gone away') !== false) {
+            $this->debugLog('[Brain][ImageQueue] DB reconnect due to gone away');
+            $this->db = new DB(DB_DRIVER, DB_HOSTNAME, DB_USERNAME, DB_PASSWORD, DB_DATABASE, DB_PORT);
+            return $this->db->query($sql);
+        }
+        throw $e;
+    }
+}
+
+
+	/**
+	 * Отримати повні дані товару з Brain API
+	 *
+	 * @param int $productID - ID товару у Brain
+	 * @param string $lang - мова результату: ua, ru або ua_ru
+	 * @return array|false - масив даних про товар або false при помилці
+	 */
+public function getBrainProduct(int $productID, string $lang = 'ua')
+{
+    if (!$productID) {
+        $this->debugLog('[BrainAPI] getBrainProduct: Invalid productID');
+        return false;
+    }
+
+    if (!$this->auth()) {
+        $this->debugLog('[BrainAPI] getBrainProduct: Authorization failed');
+        return false;
+    }
+
+    $params = [];
+    if ($lang) {
+        $params['lang'] = $lang;
+    }
+
+    $result = $this->get("product/{$productID}", $params);
+
+    // Повторна авторизація якщо SID expired
+    if (isset($result['error_code']) && in_array($result['error_code'], ['4', '5'])) {
+        $this->debugLog('[BrainAPI] getBrainProduct: SID expired, re-auth...');
+        $this->sid = null;
+
+        if (!$this->auth()) {
+            return false;
+        }
+
+        $result = $this->get("product/{$productID}", $params);
+    }
+
+    if (!$result || !is_array($result)) {
+        return false;
+    }
+
+    // 🔴 КЛЮЧОВЕ ВИПРАВЛЕННЯ
+	if (isset($result['error_code']) && (int)$result['error_code'] !== 0) {
+
+		$error_code = (int)$result['error_code'];
+
+		$this->debugLog(
+			'[BrainAPI] getBrainProduct: API error ' .
+			$error_code .
+			' for productID=' . $productID
+		);
+
+		// 🔴 Якщо товар не існує — повертаємо спец-маркер
+		if ($error_code === 31) {
+			return ['error_code' => 31];
+		}
+
+		// Інші помилки — як і раніше
+		return false;
+	}
+
+
+    // Додатковий захист — перевірка обов’язкових полів
+    if (empty($result['productID']) || empty($result['name'])) {
+        $this->debugLog(
+            '[BrainAPI] getBrainProduct: Incomplete data for productID=' . $productID
+        );
+        return false;
+    }
+
+    return $result;
+}
+
+public function removeProductsByCondition(string $condition): int
+{
+    $this->debugLog('[Cleanup] Start removeProductsByCondition: ' . $condition);
+
+    // --------------------------
+    // 1. Парсинг аргументу
+    // --------------------------
+    if (!preg_match('/^([a-z_]+)-([a-z_]+)=(.*)$/i', $condition, $m)) {
+        $this->debugLog('[Cleanup][ERROR] Invalid condition format');
+        return 0;
+    }
+
+    $table  = $m[1];
+    $column = $m[2];
+    $value  = trim($m[3]);
+
+    // прибираємо лапки якщо передані ""
+    if ($value === '""' || $value === "''") {
+        $value = '';
+    }
+
+    // --------------------------
+    // 2. whitelist дозволених таблиць
+    // --------------------------
+    $allowedTables = [
+        'product',
+        'product_description',
+        'product_attribute',
+        'product_to_category',
+        'product_to_store',
+        'product_image',
+        'product_to_brain_product',
+        'image_queue'
+    ];
+
+    if (!in_array($table, $allowedTables)) {
+        $this->debugLog('[Cleanup][ERROR] Table not allowed: ' . $table);
+        return 0;
+    }
+
+    // --------------------------
+    // 3. Формуємо WHERE
+    // --------------------------
+    $where = '';
+
+    if ($value === '') {
+        $where = "($column IS NULL OR TRIM($column) = '')";
+    } elseif (is_numeric($value)) {
+        $where = "$column = " . (int)$value;
+    } else {
+        $where = "$column = '" . $this->db->escape($value) . "'";
+    }
+
+    // --------------------------
+    // 4. Отримуємо product_id
+    // --------------------------
+    $query = $this->query("
+        SELECT DISTINCT product_id
+        FROM " . DB_PREFIX . $table . "
+        WHERE $where
+    ");
+
+    if (!$query->rows) {
+        $this->debugLog('[Cleanup] No products found');
+        return 0;
+    }
+
+    $deleted = 0;
+
+    foreach ($query->rows as $row) {
+
+        $product_id = (int)$row['product_id'];
+
+        // --- Отримуємо головне зображення
+        $imgQuery = $this->query("
+            SELECT image
+            FROM " . DB_PREFIX . "product
+            WHERE product_id = " . $product_id
+        );
+
+        if (!empty($imgQuery->row['image'])) {
+            $imagePath = DIR_IMAGE . $imgQuery->row['image'];
+            if (is_file($imagePath)) {
+                @unlink($imagePath);
+                $this->debugLog('[Cleanup] Image deleted: ' . $imagePath);
+            }
+        }
+
+        $this->db->query("START TRANSACTION");
+
+        try {
+
+            $this->query("DELETE FROM " . DB_PREFIX . "product_to_brain_product WHERE product_id = " . $product_id);
+            $this->query("DELETE FROM " . DB_PREFIX . "product_attribute WHERE product_id = " . $product_id);
+            $this->query("DELETE FROM " . DB_PREFIX . "product_description WHERE product_id = " . $product_id);
+            $this->query("DELETE FROM " . DB_PREFIX . "product_image WHERE product_id = " . $product_id);
+            $this->query("DELETE FROM " . DB_PREFIX . "product_to_category WHERE product_id = " . $product_id);
+            $this->query("DELETE FROM " . DB_PREFIX . "product_to_store WHERE product_id = " . $product_id);
+            $this->query("DELETE FROM " . DB_PREFIX . "image_queue WHERE product_id = " . $product_id);
+            $this->query("DELETE FROM " . DB_PREFIX . "product WHERE product_id = " . $product_id);
+
+            $this->db->query("COMMIT");
+
+            $deleted++;
+            $this->debugLog('[Cleanup] Deleted product_id=' . $product_id);
+
+        } catch (\Throwable $e) {
+
+            $this->db->query("ROLLBACK");
+            $this->debugLog('[Cleanup][ERROR] Failed product_id=' . $product_id . ' : ' . $e->getMessage());
+        }
+    }
+
+    $this->debugLog('[Cleanup] Finished. Total deleted: ' . $deleted);
+
+    return $deleted;
+}
+
 
     private function getBrainProductImages($brain_product_id)
     {
@@ -2136,48 +3756,72 @@ class ModelToolNeoseoBrainApi extends SoforpModel
             }
         }
     }
-    public function saveImage($dir, $folder, $url, $is_subdir, $id = -1)
-    {
+	public function saveImage($dir, $filename, $url, $is_subdir = 0, $id = -1)
+	{
+	    $dir = rtrim($dir, '/') . '/';
 
-        if (!is_dir($dir)) {
-            $res = @mkdir($dir);
-            if (!$res) {
-                $this->debugLog("Ошибка создания каталога " . $dir);
-                return false;
-            }
-        }
-        if ($is_subdir == 1) {
-            $dir = $dir . $folder . "/";
-        }
-        if (!is_dir($dir)) {
-            $res = @mkdir($dir);
-            if (!$res) {
-                $this->debugLog("Ошибка создания каталога " . $dir);
-                return false;
-            }
-        }
-        $info = pathinfo($url);
-        $extension = $info["extension"];
-        $paramsPos = strpos($extension, "?");
-        if ($paramsPos !== false) {
-            $extension = substr($extension, 0, $paramsPos);
-        }
-        $file = $folder . "." . $extension;
-        if (0 <= $id) {
-            $file = $folder . "-" . $id . "." . $extension;
-        }
-        $path_file = $file;
-        if ($is_subdir == 1) {
-            $path_file = $folder . "/" . $file;
-        }
-        if (is_file($dir . $file) && $this->skip_update_isset_product_image == 1) {
-            $this->debugLog("Пропускаем изображение, т.к. в каталоге " . $dir . " оно уже сохранено под именем " . $path_file);
-            return $path_file;
-        }
-        $this->debugLog("Сохраняем изображение " . $url . " в каталоге " . $dir . " под именем " . $path_file);
-        file_put_contents($dir . $file, $this->getUrl($url));
-        return $path_file;
-    }
+	    if (!is_dir($dir)) {
+	        if (!@mkdir($dir, 0755, true)) {
+	            $this->debugLog("[Image][ERROR] Не удалось создать каталог: {$dir}");
+	            return false;
+	        }
+	    }
+
+	    // ---------- ІМʼЯ ФАЙЛУ ----------
+	    $file = $filename;
+	    if ($id >= 0) {
+	        $file .= '-' . $id;
+	    }
+	    $file .= '.webp';
+
+	    $full_path = $dir . $file;
+
+	    if (is_file($full_path) && $this->skip_update_isset_product_image == 1) {
+	        $this->debugLog("[Image][SKIP] Уже существует: {$file}");
+	        return $file;
+	    }
+
+	    // ---------- ЗАВАНТАЖЕННЯ ----------
+	    $this->debugLog("[Image] Download: {$url}");
+	    $raw = $this->getUrl($url);
+
+	    if (!$raw) {
+	        $this->debugLog("[Image][ERROR] Не удалось загрузить изображение");
+	        return false;
+	    }
+
+	    $img = @imagecreatefromstring($raw);
+	    if (!$img) {
+	        $this->debugLog("[Image][ERROR] imagecreatefromstring failed");
+	        return false;
+	    }
+
+	    if (!function_exists('imagewebp')) {
+	        $this->debugLog("[Image][ERROR] GD не поддерживает WEBP");
+	        imagedestroy($img);
+	        return false;
+	    }
+
+	    // ---------- WEBP ----------
+	    imagepalettetotruecolor($img);
+	    imagealphablending($img, true);
+	    imagesavealpha($img, true);
+
+	    $quality = 85; // оптимально для товарів
+
+	    if (!imagewebp($img, $full_path, $quality)) {
+	        $this->debugLog("[Image][ERROR] Не удалось сохранить WEBP: {$file}");
+	        imagedestroy($img);
+	        return false;
+	    }
+
+	    imagedestroy($img);
+
+	    $this->debugLog("[Image][OK] Saved WEBP: {$file}");
+
+	    return $file;
+	}
+
     public function getUrl($url)
     {
 
@@ -2230,6 +3874,78 @@ class ModelToolNeoseoBrainApi extends SoforpModel
         return $html;
     }
     
+	public function rebuildAllCategoryPaths() {
+
+	    // 1. Очистити таблицю path повністю
+	    $this->db->query("TRUNCATE `" . DB_PREFIX . "category_path`");
+
+	    // 2. Знайти всі кореневі категорії
+	    // (ті, у кого parent_id = 0 або parent_id не існує)
+	    $query = $this->db->query("
+	        SELECT c.category_id 
+	        FROM " . DB_PREFIX . "category c
+	        LEFT JOIN " . DB_PREFIX . "category p 
+	            ON (c.parent_id = p.category_id)
+	        WHERE c.parent_id = 0 
+	           OR p.category_id IS NULL
+	    ");
+
+	    foreach ($query->rows as $row) {
+	        $this->repairCategoryBranch($row['category_id'], 0);
+	    }
+	}
+
+	private function repairCategoryBranch($category_id, $level = 0) {
+
+	    // Якщо є батько — беремо його шлях
+	    $query = $this->db->query("
+	        SELECT parent_id 
+	        FROM " . DB_PREFIX . "category 
+	        WHERE category_id = '" . (int)$category_id . "'
+	    ");
+
+	    $parent_id = (int)$query->row['parent_id'];
+
+	    if ($parent_id > 0) {
+
+	        $parent_paths = $this->db->query("
+	            SELECT * 
+	            FROM " . DB_PREFIX . "category_path 
+	            WHERE category_id = '" . (int)$parent_id . "' 
+	            ORDER BY level ASC
+	        ");
+
+	        foreach ($parent_paths->rows as $path) {
+	            $this->db->query("
+	                INSERT INTO " . DB_PREFIX . "category_path 
+	                SET category_id = '" . (int)$category_id . "',
+	                    path_id = '" . (int)$path['path_id'] . "',
+	                    level = '" . (int)$path['level'] . "'
+	            ");
+	        }
+
+	        $level = count($parent_paths->rows);
+	    }
+
+	    // Додаємо саму себе
+	    $this->db->query("
+	        INSERT INTO " . DB_PREFIX . "category_path 
+	        SET category_id = '" . (int)$category_id . "',
+	            path_id = '" . (int)$category_id . "',
+	            level = '" . (int)$level . "'
+	    ");
+
+	    // Знайти дітей
+	    $children = $this->db->query("
+	        SELECT category_id 
+	        FROM " . DB_PREFIX . "category 
+	        WHERE parent_id = '" . (int)$category_id . "'
+	    ");
+
+	    foreach ($children->rows as $child) {
+	        $this->repairCategoryBranch($child['category_id'], $level + 1);
+	    }
+	}
 
     
 
